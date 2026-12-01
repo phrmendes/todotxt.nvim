@@ -3,56 +3,78 @@
 ---
 --- The todotxt grammar has no `date` or `priority` children under `done_task`,
 --- so completion date and priority on completed lines are extracted via regex.
---- ts.parse strips the `x YYYY-MM-DD ` prefix before parsing the remainder as
---- a `task` node.
+--- ts.parse strips the completion marker, optional priority, and completion
+--- date before parsing the remainder as a `task` node.
 ---
 --- ==============================================================================
 --- @module "todotxt.parser.ts"
 
 local patterns = {
-  done = "^x%s+%d%d%d%d%-%d%d%-%d%d%s+",
-  done_date = "^x%s+(%d%d%d%d%-%d%d%-%d%d)",
+  done = "^x%s+",
+  date = "^(%d%d%d%d%-%d%d%-%d%d)",
 }
 
 local utils = require("todotxt.parser.utils")
 
-local buf
+local buf = nil ---@type integer|nil
 
-local query
-
---- @return vim.treesitter.Query
-local function get_query()
-  if not query then
-    query = vim.treesitter.query.get("todotxt", "parser")
-    if not query then error("failed to load queries/todotxt/parser.scm") end
-  end
-
-  return query
-end
+local query = nil ---@type vim.treesitter.Query|nil
 
 --- @class todotxt.parser.ts
 local ts = {}
 
---- @param source string
---- @return { name: string, text: string, col_start: integer, col_end: integer }[]
+--- Load and cache the task parser query.
+--- @return vim.treesitter.Query|nil query Cached Tree-sitter query, or nil on failure.
+--- @return string|nil error Query load error, or nil on success.
+---@private
+local function get_query()
+  if query then return query end
+
+  local ok, result = pcall(vim.treesitter.query.get, "todotxt", "parser")
+  if not ok then return nil, tostring(result) end
+  if not result then return nil, "failed to load queries/todotxt/parser.scm" end
+  query = result
+  return query
+end
+
+--- Collect task captures from a line.
+--- @param source string Task text to parse.
+--- @return TodoCapture[]|nil captures Captured fields, or nil on failure.
+--- @return string|nil error Parser or query error, or nil on success.
 function ts.captures(source)
-  if not buf then buf = vim.api.nvim_create_buf(false, true) end
+  local ok = false
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    local result
+    ok, result = pcall(vim.api.nvim_create_buf, false, true)
+    if not ok then return nil, tostring(result) end
+    buf = result
+  end
 
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { source })
+  local err
+  ok, err = pcall(vim.api.nvim_buf_set_lines, buf, 0, -1, false, { source })
+  if not ok then return nil, tostring(err) end
 
-  local ok, ts_parser = pcall(vim.treesitter.get_parser, buf, "todotxt")
+  local ts_parser, parser_err
+  ok, ts_parser, parser_err = pcall(vim.treesitter.get_parser, buf, "todotxt")
 
-  if not ok or not ts_parser then return {} end
+  if not ok then return nil, tostring(ts_parser) end
+  if not ts_parser then return nil, parser_err or "Could not create todo.txt parser" end
 
-  local tree = ts_parser:parse()
+  local tree
+  ok, tree = pcall(ts_parser.parse, ts_parser)
+  if not ok then return nil, tostring(tree) end
+  if not tree or vim.tbl_isempty(tree) then return nil, "Could not parse todo.txt tree" end
 
-  if not tree or vim.tbl_isempty(tree) then return {} end
-
-  local q = get_query()
-  local captures = q:iter_captures(tree[1]:root(), buf, 0, -1)
-  local results = vim
-    .iter(captures)
-    :map(function(capture_id, ts_node)
+  local q
+  q, err = get_query()
+  if err ~= nil or q == nil then return nil, err or "Could not load todo.txt query" end
+  local results
+  ok, results = pcall(function()
+    local captures = q:iter_captures(tree[1]:root(), buf, 0, -1)
+    ---@param capture_id integer
+    ---@param ts_node TSNode
+    ---@return TodoCapture
+    local function capture(capture_id, ts_node)
       local _, sc, _, ec = ts_node:range()
       return {
         name = q.captures[capture_id],
@@ -60,75 +82,60 @@ function ts.captures(source)
         col_start = sc,
         col_end = ec,
       }
-    end)
-    :totable()
-
+    end
+    return vim.iter(captures):map(capture):totable()
+  end)
+  if not ok then return nil, tostring(results) end
   return results
 end
 
---- @param line string
---- @return ParsedLine
+--- Parse a task with Tree-sitter.
+--- @param line string Task line to parse.
+--- @return ParsedLine|nil task Parsed task fields, or nil on failure.
+--- @return string|nil error Parser or query error, or nil on success.
 function ts.parse(line)
   local result = utils.empty()
 
   if line == "" then return result end
 
-  local completion_date = nil
-  local is_completed = false
   local source = line
 
-  local start_pos, end_pos = line:find(patterns.done)
-
-  if start_pos then
-    is_completed = true
-    completion_date = line:match(patterns.done_date)
-    source = line:sub(end_pos + 1)
+  if line:match(patterns.done) then
+    result.is_completed = true
+    source = line:gsub(patterns.done, "", 1)
+    source = source:gsub("^%((%a)%)%s+", function(priority)
+      result.priority = priority:upper()
+      return ""
+    end, 1)
+    local date = source:match(patterns.date)
+    if date then
+      result.date.completion = date
+      source = source:sub(#date + 1):gsub("^%s+", "")
+    end
   end
 
-  result.is_completed = is_completed
-  result.date.completion = completion_date
   result.description = source
 
-  local captures = ts.captures(source)
+  local captures, err = ts.captures(source)
+  if err ~= nil or captures == nil then return nil, err or "Could not collect task captures" end
 
-  vim.iter(captures):each(function(capture)
+  ---@param capture TodoCapture
+  local function apply_capture(capture)
     if capture.name == "priority" then
       result.priority = capture.text:sub(2, -2)
       return
     end
 
-    if capture.name == "date" and not result.date.creation then
-      result.date.creation = capture.text
-      return
-    end
+    if capture.name == "date" and not result.date.creation then result.date.creation = capture.text end
+  end
+  vim.iter(captures):each(apply_capture)
 
-    if capture.name == "project" then
-      table.insert(result.projects, capture.text:sub(2))
-      return
-    end
-
-    if capture.name == "context" then
-      table.insert(result.contexts, capture.text:sub(2))
-      return
-    end
-
-    if capture.name == "kv" then
-      local colon = capture.text:find(":")
-      if colon then
-        local key, value = capture.text:sub(1, colon - 1), capture.text:sub(colon + 1)
-        result.kv[key] = value
-        table.insert(result.kv_pairs, { key, value })
-      end
-    end
-  end)
-
-  -- Only the priority and dates move into the line prefix. Projects, contexts,
-  -- and key:value pairs stay in the description, as the regex parser keeps them.
-  local prefix_captures = vim.iter(captures):filter(function(capture) return capture.name == "priority" or capture.name == "date" end):totable()
+  local prefix_captures = vim.iter(captures):filter(function(capture) return capture.name == "priority" or capture.name == "date" end):totable() ---@type TodoCapture[]
 
   table.sort(prefix_captures, function(a, b) return a.col_start > b.col_start end)
 
   result.description = vim.iter(prefix_captures):fold(source, function(acc, cap) return acc:sub(1, cap.col_start) .. acc:sub(cap.col_end + 1) end):gsub("%s+", " "):match("^%s*(.-)%s*$")
+  utils.collect_tags(result.description, result)
 
   return result
 end

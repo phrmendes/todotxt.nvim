@@ -10,14 +10,16 @@ local health = {}
 function health.check()
   vim.health.start("todotxt.nvim")
 
-  local todotxt = package.loaded["todotxt"]
-
-  if not todotxt or not todotxt.config or not todotxt.config.todotxt then
+  if type(package.loaded["todotxt"]) ~= "table" then
     vim.health.warn("Plugin not configured - run require('todotxt').setup()")
     return
   end
 
-  local config = todotxt.config
+  local config = require("todotxt").config
+  if not config or not config.todotxt then
+    vim.health.warn("Plugin not configured - run require('todotxt').setup()")
+    return
+  end
 
   if vim.uv.fs_stat(config.todotxt) then
     vim.health.ok("todo.txt file exists: " .. config.todotxt)
@@ -31,14 +33,17 @@ function health.check()
     vim.health.warn("done.txt file not found: " .. config.donetxt)
   end
 
-  local has_ts, ts_parsers = pcall(require, "nvim-treesitter.parsers")
-
-  if has_ts and ts_parsers.has_parser("todotxt") then
-    vim.health.ok("todotxt treesitter parser is available")
+  local ok, available = pcall(vim.treesitter.language.add, "todotxt")
+  if ok and available then
+    vim.health.ok("todotxt Tree-sitter parser is available")
     return
   end
 
-  vim.health.warn("todotxt treesitter parser not available - install with :TSInstall todotxt")
+  if config.parser == "ts" then
+    vim.health.error("todotxt Tree-sitter parser is required for the selected backend")
+    return
+  end
+  vim.health.info("todotxt Tree-sitter parser is optional for the regex backend")
 end
 
 return health

@@ -6,8 +6,9 @@
 --- @module "todotxt.parser"
 
 local parser = {}
-local backend
+local backend = nil ---@type todotxt.parser.regex|todotxt.parser.ts|nil
 
+--- Select the parser backend.
 --- @param which string "regex" or "ts"
 function parser.use(which)
   if which == "ts" then
@@ -18,12 +19,19 @@ function parser.use(which)
   backend = require("todotxt.parser.regex")
 end
 
---- @param line string
---- @return ParsedLine
-function parser.parse(line) return backend.parse(line) end
+--- Parse a task with the selected backend.
+--- @param line string Task line to parse.
+--- @return ParsedLine|nil task Parsed task fields, or nil on failure.
+--- @return string|nil error Parse error, or nil on success.
+function parser.parse(line)
+  if not backend then return nil, "Parser not configured" end
 
---- @param fields ParsedLine
---- @return string
+  return backend.parse(line)
+end
+
+--- Build a task line from parsed fields.
+--- @param fields ParsedLine Parsed fields used to build the line.
+--- @return string line Formatted task line.
 function parser.build(fields)
   local parts = {}
 

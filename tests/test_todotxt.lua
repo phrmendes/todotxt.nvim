@@ -1254,4 +1254,207 @@ T["max_priority"]["cycles through configurable priority ranges"] = function()
   end)
 end
 
+T["toggle_todotxt"]["q preserves external changes and unsaved edits"] = function()
+  local bufnr, todo_path = utils.setup_temp_files(child, { "Original" })
+  ---@type {messages: string[], window: boolean, disk: string[], lines: string[]}
+  local result = child.lua(
+    [[
+    local path, buf = ...
+    local win = vim.api.nvim_get_current_win()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Edited" })
+    vim.fn.writefile({ "External change" }, path)
+    assert(vim.uv.fs_utime(path, os.time() + 10, os.time() + 10))
+    local messages = {}
+    vim.notify = function(message) table.insert(messages, message) end
+    vim.api.nvim_feedkeys("n", "n", false)
+    local mapping = vim.fn.maparg("q", "n", false, true)
+    assert(mapping.callback)
+    mapping.callback()
+    return {
+      messages = messages,
+      window = vim.api.nvim_win_is_valid(win),
+      disk = vim.fn.readfile(path),
+      lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
+    }
+  ]],
+    { todo_path, bufnr }
+  )
+  assert(result.messages[1] and result.messages[1]:find("File changed outside Neovim", 1, true))
+  eq(result.window, true)
+  eq(result.disk, { "External change" })
+  eq(result.lines, { "Edited" })
+end
+
+local archive_conflict_cases = new_set() ---@type table<string, fun()>
+T["archive_conflicts"] = archive_conflict_cases
+
+local archive_conflict_inputs = {
+  {
+    name = "todo ordinary buffer preserves external changes",
+    target = "todo",
+    window = "ordinary",
+    todo = { "External" },
+    done = { "Old" },
+    buffer = { "Keep", "x 2025-01-02 Finished", "Unsaved" },
+  },
+  {
+    name = "todo floating buffer preserves external changes",
+    target = "todo",
+    window = "floating",
+    todo = { "External" },
+    done = { "Old" },
+    buffer = { "Keep", "x 2025-01-02 Finished", "Unsaved" },
+  },
+  {
+    name = "done ordinary buffer preserves external changes",
+    target = "done",
+    window = "ordinary",
+    todo = { "Keep", "x 2025-01-02 Finished" },
+    done = { "External" },
+    buffer = { "Old", "Unsaved" },
+  },
+  {
+    name = "done floating buffer preserves external changes",
+    target = "done",
+    window = "floating",
+    todo = { "Keep", "x 2025-01-02 Finished" },
+    done = { "External" },
+    buffer = { "Old", "Unsaved" },
+  },
+}
+
+vim.iter(archive_conflict_inputs):each(function(case)
+  archive_conflict_cases[case.name] = function()
+    local todo_path, done_path = utils.create_temp_file_paths(child)
+    utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
+    child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
+    ---@type {error: string|userdata, todo: string[], done: string[], lines: string[]}
+    local result = child.lua(
+      [[
+        local todo, done, target, window = ...
+        assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+        local path = target == "todo" and todo or done
+        if window == "floating" then
+          if target == "todo" then
+            assert(not M.toggle_todotxt())
+          else
+            assert(not M.toggle_donetxt())
+          end
+        else
+          vim.cmd.edit(path)
+        end
+
+        local buf = vim.api.nvim_get_current_buf()
+        vim.api.nvim_buf_set_lines(buf, -1, -1, false, { "Unsaved" })
+        vim.fn.writefile({ "External" }, path)
+        assert(vim.uv.fs_utime(path, os.time() + 10, os.time() + 10))
+        vim.notify = function() end
+        vim.api.nvim_feedkeys("n", "n", false)
+        local err = M.move_done_tasks()
+        return {
+          error = err or vim.NIL,
+          todo = vim.fn.readfile(todo),
+          done = vim.fn.readfile(done),
+          lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
+        }
+      ]],
+      { todo_path, done_path, case.target, case.window }
+    )
+    local err = result.error
+    assert(type(err) == "string" and err:find("changed", 1, true))
+    eq(result.todo, case.todo)
+    eq(result.done, case.done)
+    eq(result.lines, case.buffer)
+  end
+end)
+
+T["archive_conflicts"]["unmodified ordinary buffer does not autoreload external changes"] = function()
+  local todo_path, done_path = utils.create_temp_file_paths(child)
+  utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
+  child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
+  ---@type {error: string|userdata, todo: string[], done: string[], lines: string[]}
+  local result = child.lua(
+    [[
+    local todo, done = ...
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.cmd.edit(done)
+    vim.o.autoread = true
+    vim.fn.writefile({ "External" }, done)
+    assert(vim.uv.fs_utime(done, os.time() + 10, os.time() + 10))
+    vim.notify = function() end
+    local err = M.move_done_tasks()
+    return { error = err or vim.NIL, todo = vim.fn.readfile(todo), done = vim.fn.readfile(done), lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+  ]],
+    { todo_path, done_path }
+  )
+  local err = result.error
+  assert(type(err) == "string" and err:find("changed", 1, true))
+  eq(result.todo, { "Keep", "x 2025-01-02 Finished" })
+  eq(result.done, { "External" })
+  eq(result.lines, { "Old" })
+end
+
+T["archive_conflicts"]["repeated attempts preserve a deleted ordinary file"] = function()
+  local todo_path, done_path = utils.create_temp_file_paths(child)
+  utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
+  child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
+  ---@type {first: string|userdata, second: string|userdata, todo: string[], exists: boolean, lines: string[]}
+  local result = child.lua(
+    [[
+    local todo, done = ...
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.cmd.edit(done)
+    vim.api.nvim_buf_set_lines(0, -1, -1, false, { "Unsaved" })
+    assert(vim.uv.fs_unlink(done))
+    vim.notify = function() end
+    local first = M.move_done_tasks()
+    local second = M.move_done_tasks()
+    return { first = first or vim.NIL, second = second or vim.NIL, todo = vim.fn.readfile(todo), exists = vim.uv.fs_stat(done) ~= nil, lines = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+  ]],
+    { todo_path, done_path }
+  )
+  local first, second = result.first, result.second
+  assert(type(first) == "string" and first:find("changed", 1, true))
+  assert(type(second) == "string" and second:find("changed", 1, true))
+  eq(result.todo, { "Keep", "x 2025-01-02 Finished" })
+  eq(result.exists, false)
+  eq(result.lines, { "Old", "Unsaved" })
+end
+
+T["archive_conflicts"]["retry remains blocked until an explicit reload"] = function()
+  local todo_path, done_path = utils.create_temp_file_paths(child)
+  utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
+  child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
+  ---@type {initial_error: string|userdata, retry_error: string|userdata, reload_error: string|userdata, todo: string[], done: string[]}
+  local result = child.lua(
+    [[
+    local todo, done = ...
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.cmd.edit(done)
+    vim.api.nvim_buf_set_lines(0, -1, -1, false, { "Unsaved" })
+    vim.fn.writefile({ "External" }, done)
+    assert(vim.uv.fs_utime(done, os.time() + 10, os.time() + 10))
+    vim.notify = function() end
+    local initial_error = M.move_done_tasks()
+    local retry_error = M.move_done_tasks()
+    vim.cmd("edit!")
+    local reload_error = M.move_done_tasks()
+    return {
+      initial_error = initial_error or vim.NIL,
+      retry_error = retry_error or vim.NIL,
+      reload_error = reload_error or vim.NIL,
+      todo = vim.fn.readfile(todo),
+      done = vim.fn.readfile(done),
+    }
+  ]],
+    { todo_path, done_path }
+  )
+  local initial_error, retry_error = result.initial_error, result.retry_error
+  assert(type(initial_error) == "string" and initial_error:find("changed", 1, true))
+  assert(type(retry_error) == "string" and retry_error:find("changed", 1, true))
+  eq(result.reload_error, vim.NIL)
+  eq(result.todo, { "Keep" })
+  eq(result.done, { "External", "x 2025-01-02 Finished" })
+end
+
 return T

@@ -6,42 +6,55 @@
 
 --- Configuration for user-defined metadata tags
 --- @class MetadataConfig
---- @field sort "asc"|"desc"|SortComparator Sorting method
+--- @field sort "asc"|"desc"|fun(a: string, b: string): boolean Sorting method
 
 --- Setup configuration for the todotxt module.
 --- @class Setup
---- @field todotxt string Path to the todo.txt file
---- @field donetxt string Path to the done.txt file
---- @field ghost_text GhostTextConfig Ghost text configuration options
+--- @field todotxt? string Path to the todo.txt file
+--- @field donetxt? string Path to the done.txt file
+--- @field ghost_text? GhostTextOptions Ghost text configuration options
 --- @field lsp? boolean Enable in-process LSP (default true)
 --- @field max_priority string|nil Last priority letter for cycling (default "C")
---- @field parser string|nil Parser backend: "regex" or "ts" (default "regex")
---- @field ring Priority Priority cycling ring
---- @field metadata table<string,MetadataConfig> User-defined metadata tags
+--- @field parser "regex"|"ts"|nil Parser backend (default "regex")
+--- @field metadata? table<string,MetadataConfig> User-defined metadata tags
 
 --- Ghost text configuration options.
+--- @class GhostTextOptions
+--- @field enable? boolean
+--- @field mappings? table<string, string>
+--- @field prefix? string
+--- @field highlight? string
+--- @field namespace_id? integer
+
+--- Resolved ghost text configuration.
 --- @class GhostTextConfig
 --- @field enable boolean Enable ghost text display
 --- @field mappings table<string, string> Priority patterns to ghost text mappings
 --- @field prefix string Prefix to display before ghost text
 --- @field highlight string Highlight group for ghost text
---- @field namespace_id number? Namespace ID for extmarks
+--- @field namespace_id integer? Namespace ID for extmarks
 
 --- Floating window options.
 --- @class WindowOptions
---- @field width number Fraction of editor columns (0-1)
---- @field height number Fraction of editor lines (0-1)
---- @field border string Border of the window
---- @field style string Style of the window
---- @field buf number Buffer that the window will be attached
+--- @field width? number Fraction of editor columns (0-1)
+--- @field height? number Fraction of editor lines (0-1)
+--- @field border? string Border of the window
+--- @field style? string Style of the window
+--- @field buf? integer Buffer that the window will be attached
 --- @field title string Title of the window
 
 --- Floating window parameters.
 --- @class WindowParameters
---- @field win number ID of the window
---- @field buf number ID of the buffer
+--- @field win integer ID of the window
+--- @field buf integer ID of the buffer
 
---- @alias SortComparator fun(a: string, b: string): boolean
+--- @alias SortComparator fun(a: string, b: string, first?: ParsedLine, second?: ParsedLine): boolean|nil, string|nil
+
+--- @class TodoCapture
+--- @field name string
+--- @field text string
+--- @field col_start integer
+--- @field col_end integer
 
 --- Parsed todo.txt line fields
 --- @class ParsedLine
@@ -58,9 +71,14 @@
 --- @class Priority
 --- @field first string First priority in range (always "A")
 --- @field next fun(self: Priority, priority: string|nil): string|nil Advance to next priority or wrap
---- @field as_list fun(): string[]
+--- @field as_list fun(self: Priority): string[]
 --- @field range string[]
 --- @field next_map table<string,string|nil>
+
+--- @alias todotxt.lsp.Params lsp.InitializeParams|lsp.CompletionParams|lsp.DocumentFormattingParams|lsp.CodeActionParams|lsp.ExecuteCommandParams|lsp.ReferenceParams|lsp.PrepareRenameParams|lsp.RenameParams|nil
+--- @alias todotxt.lsp.Result lsp.InitializeResult|lsp.CompletionList|lsp.TextEdit[]|lsp.CodeAction[]|lsp.Location[]|lsp.Range|lsp.WorkspaceEdit|table<string, boolean>|nil
+--- @alias todotxt.lsp.Callback fun(err: lsp.ResponseError|nil, result: todotxt.lsp.Result)
+--- @alias todotxt.lsp.Handler fun(params: todotxt.lsp.Params, callback: todotxt.lsp.Callback|nil)
 
 --- In-process LSP server stub passed to vim.lsp.start.
 --- @class todotxt.lsp.Server
@@ -76,14 +94,12 @@
 --- @alias todotxt.lsp.Tag { prefix: string, name: string, col: integer } col is the 1-indexed prefix column
 
 --- @class todotxt.lsp.utils
---- @field gather fun(buffer: integer): todotxt.lsp.GatherData
---- @field build_items fun(data: todotxt.lsp.GatherData, trigger: string|nil, pos: table|nil): lsp.CompletionItem[]
+--- @field gather fun(buffer: integer): todotxt.lsp.GatherData|nil, string|nil
+--- @field build_items fun(data: todotxt.lsp.GatherData, trigger: string|nil, pos: lsp.Position|nil): lsp.CompletionItem[]
 --- @field get_tag_under_cursor fun(line: string, parsed: ParsedLine, col: integer): todotxt.lsp.Tag|nil
 --- @field make_locations fun(bufname: string, i: integer, l: string, prefix: string, name: string): lsp.Location[]
 --- @field make_text_edits fun(i: integer, l: string, prefix: string, name: string, new_name: string): lsp.TextEdit[]
---- @field make_location fun(bufname: string, i: integer, l: string, prefix: string, name: string): lsp.Location|nil
---- @field make_text_edit fun(i: integer, l: string, prefix: string, name: string, new_name: string): lsp.TextEdit|nil
 --- @field get_description fun(text: string): string
---- @field dispatch fun(handlers: table<string, function>, method: string, ...: any): boolean
+--- @field dispatch fun(handlers: table<string, todotxt.lsp.Handler>, method: string, params: todotxt.lsp.Params, callback: todotxt.lsp.Callback|nil): boolean
 
 return {}

@@ -6,9 +6,7 @@
 
 local patterns = {
   completed = "^x%s+",
-  context = "@[^%s]+",
   date = "%d%d%d%d%-%d%d%-%d%d",
-  project = "%+[^%s]+",
 }
 
 local utils = require("todotxt.parser.utils")
@@ -16,15 +14,15 @@ local utils = require("todotxt.parser.utils")
 --- @class todotxt.parser.regex
 local regex = {}
 
---- @param line string
---- @return ParsedLine
+--- Parse a task with regular expressions.
+--- @param line string Task line to parse.
+--- @return ParsedLine task Parsed task fields.
 function regex.parse(line)
   local result = utils.empty()
   if line == "" then return result end
 
   result.is_completed = line:match(patterns.completed) ~= nil
 
-  -- Only a priority at the start of a task counts, after the optional `x `.
   local stripped = line:gsub(patterns.completed, "")
   stripped = stripped:gsub("^%s*%((%a)%)%s*", function(letter)
     result.priority = letter:upper()
@@ -32,10 +30,13 @@ function regex.parse(line)
   end, 1)
   stripped = stripped:gsub("^%s*", "")
   if result.is_completed and not result.priority then
-    stripped = stripped:gsub("^(" .. patterns.date .. ")%s+%((%a)%)%s+", function(date, letter)
+    ---@param date string
+    ---@param letter string
+    local function take_priority(date, letter)
       result.priority = letter:upper()
       return date .. " "
-    end, 1)
+    end
+    stripped = stripped:gsub("^(" .. patterns.date .. ")%s+%((%a)%)%s+", take_priority, 1)
   end
 
   local first, second = stripped:match("^(" .. patterns.date .. ")%s+(" .. patterns.date .. ")")
@@ -49,14 +50,10 @@ function regex.parse(line)
     result.date.creation = first
   end
 
-  result.projects = vim.iter(line:gmatch(patterns.project)):map(function(p) return p:sub(2) end):totable()
-  result.contexts = vim.iter(line:gmatch(patterns.context)):map(function(c) return c:sub(2) end):totable()
-  vim.iter(line:gmatch("([%w-]+):(%S+)")):each(function(key, value)
-    result.kv[key] = value
-    table.insert(result.kv_pairs, { key, value })
-  end)
-
-  result.description = stripped:gsub("^" .. patterns.date .. "%s*", "", 1):gsub("^" .. patterns.date .. "%s*", "", 1):match("^%s*(.-)%s*$")
+  if first then stripped = stripped:gsub("^" .. patterns.date .. "%s*", "", 1) end
+  if result.is_completed and second then stripped = stripped:gsub("^" .. patterns.date .. "%s*", "", 1) end
+  result.description = stripped:match("^%s*(.-)%s*$")
+  utils.collect_tags(result.description, result)
 
   return result
 end

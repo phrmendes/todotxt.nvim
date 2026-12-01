@@ -1,174 +1,309 @@
+                                                                       *todotxt*
+                                                                      *:TodoTxt*
+                                                                      *:DoneTxt*
+*todotxt.nvim*
 
-A lua version of the [`todotxt.vim`](https://github.com/freitass/todo.txt-vim) plugin for Neovim.
+todotxt.nvim manages todo.txt and done.txt files. It provides task actions,
+sorting, optional priority hints, and an in-process LSP server.
+
+Setup ~
+*todotxt-setup*
+
+Register the filetype for the files you use, then call setup:
+>lua
+  vim.filetype.add({
+    filename = { ['todo.txt'] = 'todotxt', ['done.txt'] = 'todotxt' },
+  })
+  local err = require('todotxt').setup({
+    ghost_text = { enable = false },
+  })
+  if err then return end
+<
+Setup returns an error on failure.
+All options are optional:
+- `todotxt`: todo file. The default is `~/Documents/todo.txt`.
+- `donetxt`: completed task file. The default is `~/Documents/done.txt`.
+- `max_priority`: last letter in the priority cycle. The default is `C`.
+- `parser`: `regex` or `ts`. The default is `regex`.
+- `lsp`: start the in-process server for `todotxt` buffers. Default: true.
+- `metadata`: map keys to `{ sort = 'asc' }`, `{ sort = 'desc' }`,
+  or a comparator function. The default is an empty table.
+- `ghost_text`: configure priority hints. See |todotxt-ghost-text|.
+
+Requirements ~
+*todotxt-requirements*
+
+Use Neovim 0.12 or newer. The default regex parser needs no
+Tree-sitter parser. Install the `todotxt` parser for `parser = 'ts'`,
+Tree-sitter highlighting, and task capture input highlights.
+
+Commands ~
+*todotxt-commands*
+
+- `:TodoTxt` opens or closes the todo file in a floating window.
+- `:TodoTxt new` prompts for a task. It adds today's date when needed.
+- `:TodoTxt ghost` toggles priority hints.
+- `:DoneTxt` opens or closes the completed task file.
+
+The plugin sets no global keymaps. The commands also have Lua functions:
+|todotxt.toggle_todotxt()|, |todotxt.toggle_donetxt()|, and
+|todotxt.capture()|. Use |todotxt.move_done_tasks()| to move completed
+tasks to the done file. Floating windows check for external file changes
+before writing and do not force writes to read-only files. Archiving checks
+both loaded files for external changes before writing.
+
+Priority and metadata ~
+*todotxt-tasks*
+
+|todotxt.toggle_todo_state()| marks or unmarks the current task.
+|todotxt.cycle_priority()| cycles from `A` through `max_priority` and
+then removes the priority. Sorting functions operate on the current buffer.
+Completed tasks follow incomplete tasks.
+
+Configure metadata to add sort actions for your keys:
+>lua
+  require('todotxt').setup({
+    metadata = {
+      due = { sort = 'asc' },
+      effort = { sort = function(a, b) return tonumber(a) < tonumber(b) end },
+    },
+  })
+<
+A comparator receives two metadata values and returns true when the first
+value sorts before the second.
+
+Ghost text ~
+*todotxt-ghost-text*
+
+Pass `ghost_text` to setup before using `:TodoTxt ghost`. Hints are off
+by default. Enable them on setup or toggle them later:
+>lua
+  require('todotxt').setup({
+    ghost_text = {
+      enable = true,
+      mappings = { ['(A)'] = 'today', ['(B)'] = 'tomorrow' },
+      prefix = ' ',
+      highlight = 'Comment',
+    },
+  })
+<
+Default hints are `today` for `(A)`, `tomorrow` for `(B)`, and
+`this week` for `(C)`. The default prefix is a space and the default
+highlight is `Comment`.
+
+LSP ~
+*todotxt-lsp*
+
+The in-process server starts for the `todotxt` filetype unless setup uses
+`lsp = false`. It provides completion, formatting, code actions, references,
+and rename. Completion uses `(` for priorities, `+` for projects, and
+`@` for contexts. Manual completion also includes metadata keys.
+
+Formatting places the completion marker, priority, dates, description,
+metadata, contexts, and projects in that order. It retains duplicate
+metadata entries. Tags use whitespace boundaries. Formatting preserves
+embedded punctuation, email addresses, and URLs. References and rename
+operate on a project or context tag in the requested buffer.
+
+Development ~
+*todotxt-development*
+
+Run `devenv test` for the checks and tests. LuaLS checks ordinary Lua
+files, including tests. It does not check Lua inside child-process strings.
+
+Troubleshooting ~
+*todotxt-health*
+
+Run `:checkhealth todotxt` to check the configured files and parser.
+The Tree-sitter grammar is required only when `parser = 'ts'`. Input
+highlighting also uses the grammar when it is available.
 
 Apache License 2.0 Copyright (c) 2024 Pedro Mendes
-
-==============================================================================
-@module "todotxt"
-
-------------------------------------------------------------------------------
-                                                                        *config*
-                                    `config`
-@type Setup
 
 ------------------------------------------------------------------------------
                                                       *todotxt.toggle_todotxt()*
                            `todotxt.toggle_todotxt`()
-Opens the todo.txt file in a floating window.
-@return nil
+Open or close the todo file in a floating window.
+Return ~
+`(string|nil)` error Window, write, or hint error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                       *todotxt.toggle_donetxt()*
                            `todotxt.toggle_donetxt`()
-Opens the done.txt file in a floating window.
-@return nil
+Open or close the done file in a floating window.
+Return ~
+`(string|nil)` error Window, write, or hint error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                    *todotxt.toggle_todo_state()*
                        `todotxt.toggle_todo_state`({row})
-Toggles the todo state of a line in a todo.txt file.
-If the line starts with "x YYYY-MM-DD ", it removes it to mark as not done.
-Otherwise, it adds "x YYYY-MM-DD " at the beginning to mark as done.
-@param row integer|nil 0-indexed line, defaults to the cursor line
-@return nil
+Mark a task complete or return it to the todo state.
+A completed task receives today's completion date.
+Parameters ~
+{row} `(integer|nil)` 0-indexed line, defaults to the cursor line
+Return ~
+`(string|nil)` error Parse or buffer error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                           *todotxt.sort_tasks()*
                              `todotxt.sort_tasks`()
-Sorts the tasks in the open buffer by completion status, priority, and text.
-@return nil
+Sort tasks by completion status, priority, creation date, and text.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                               *todotxt.sort_tasks_by_priority()*
                        `todotxt.sort_tasks_by_priority`()
-Sorts the tasks in the open buffer by priority.
-@return nil
+Sort tasks in the current buffer by priority.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                *todotxt.sort_tasks_by_project()*
                        `todotxt.sort_tasks_by_project`()
-Sorts the tasks in the open buffer by project.
-@return nil
+Sort tasks in the current buffer by project.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                *todotxt.sort_tasks_by_context()*
                        `todotxt.sort_tasks_by_context`()
-Sorts the tasks in the open buffer by context.
-@return nil
+Sort tasks in the current buffer by context.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                               *todotxt.sort_tasks_by_due_date()*
                        `todotxt.sort_tasks_by_due_date`()
-Sorts the tasks in the open buffer by due date.
-@return nil
+Sort tasks in the current buffer by due date.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                     *todotxt.sort_by_metadata()*
                        `todotxt.sort_by_metadata`({key})
-Sort tasks by a user-defined metadata key
-@param key string
+Sort tasks in the current buffer by a configured metadata key.
+Parameters ~
+{key} `(string)` Configured metadata key.
+Return ~
+`(string|nil)` error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                       *todotxt.cycle_priority()*
                         `todotxt.cycle_priority`({row})
-Cycles the priority of a task between the ring values and no priority.
-@param row integer|nil 0-indexed line, defaults to the cursor line
-@return nil
+Cycle a task through the configured priorities and no priority.
+Parameters ~
+{row} `(integer|nil)` 0-indexed line, defaults to the cursor line
+Return ~
+`(string|nil)` error Parse or buffer error, or nil on success.
+
+------------------------------------------------------------------------------
+                                                               *capture_input()*
+                            `capture_input`({input})
+Parameters ~
+{input} `(string|nil)`
 
 ------------------------------------------------------------------------------
                                                              *todotxt.capture()*
                               `todotxt.capture`()
-Captures a new todo entry with the current date.
-@return nil
+Prompt for a task and add its creation date when needed.
 
 ------------------------------------------------------------------------------
                                                      *todotxt.move_done_tasks()*
                           `todotxt.move_done_tasks`()
-Moves all done tasks from the todo.txt file to the done.txt file.
-The done.txt write happens first, so a failure never drops tasks.
-@return nil
+Move completed tasks from the todo file to the done file.
+Write the done file first, so a failure never drops tasks.
+Return ~
+`(string|nil)` error Read, parse, or write error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                    *todotxt.toggle_ghost_text()*
                          `todotxt.toggle_ghost_text`()
-Toggles ghost text display
-@return nil
+Toggle priority hints.
+Return ~
+`(string|nil)` error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                                *todotxt.setup()*
                             `todotxt.setup`({opts})
-Setup function
-@param opts Setup
+Configure todotxt.nvim. See |todotxt-setup| for options and defaults.
+Parameters ~
+{opts} `(optional)` `(Setup)` Options that override the defaults.
+Return ~
+`(string|nil)` error Setup error, or nil on success.
 
 
 ==============================================================================
 ------------------------------------------------------------------------------
-
 Sorting comparator functions for todo.txt task lines.
 
-==============================================================================
-@module "todotxt.comparators"
-
 ------------------------------------------------------------------------------
-                                                                   *comparators*
-                                 `comparators`
-@class Comparators
+                                                                  *parse_pair()*
+                   `parse_pair`({a}, {b}, {first}, {second})
+Parameters ~
+{a} `(string)`
+{b} `(string)`
+{first} `(optional)` `(ParsedLine)`
+{second} `(optional)` `(ParsedLine)`
+Return ~
+`(ParsedLine|nil)` first
+Return ~
+`(ParsedLine|nil)` second
+Return ~
+`(string|nil)` error
 
 ------------------------------------------------------------------------------
                                                          *comparators.default()*
-                        `comparators.default`({a}, {b})
-Sort by completion status, priority, creation date, then text
-@param a string
-@param b string
-@return boolean
-
-------------------------------------------------------------------------------
-                                                      *comparators.completion()*
-                       `comparators.completion`({a}, {b})
-Compare by completion status (incomplete before completed)
-@param a string
-@param b string
-@return boolean|nil
+               `comparators.default`({a}, {b}, {first}, {second})
+Parameters ~
+{a} `(string)`
+{b} `(string)`
+{first} `(optional)` `(ParsedLine)`
+{second} `(optional)` `(ParsedLine)`
+Return ~
+`(boolean|nil)`, string|nil
 
 ------------------------------------------------------------------------------
                                                         *comparators.priority()*
-                        `comparators.priority`({a}, {b})
-Sort by priority letter (A-Z, unprioritized last)
-@param a string
-@param b string
-@return boolean
+              `comparators.priority`({a}, {b}, {first}, {second})
+Parameters ~
+{a} `(string)`
+{b} `(string)`
+{first} `(optional)` `(ParsedLine)`
+{second} `(optional)` `(ParsedLine)`
+Return ~
+`(boolean|nil)`, string|nil
 
 ------------------------------------------------------------------------------
                                                          *comparators.project()*
-                        `comparators.project`({a}, {b})
-Sort by first project tag
-@param a string
-@param b string
-@return boolean
+               `comparators.project`({a}, {b}, {first}, {second})
+Parameters ~
+{a} `(string)`
+{b} `(string)`
+{first} `(optional)` `(ParsedLine)`
+{second} `(optional)` `(ParsedLine)`
+Return ~
+`(boolean|nil)`, string|nil
 
 ------------------------------------------------------------------------------
                                                          *comparators.context()*
-                        `comparators.context`({a}, {b})
-Sort by first context tag
-@param a string
-@param b string
-@return boolean
-
-------------------------------------------------------------------------------
-                                                        *comparators.due_date()*
-                        `comparators.due_date`({a}, {b})
-Sort by due: metadata value
-@param a string
-@param b string
-@return boolean
+               `comparators.context`({a}, {b}, {first}, {second})
+Parameters ~
+{a} `(string)`
+{b} `(string)`
+{first} `(optional)` `(ParsedLine)`
+{second} `(optional)` `(ParsedLine)`
+Return ~
+`(boolean|nil)`, string|nil
 
 ------------------------------------------------------------------------------
                                                         *comparators.metadata()*
-                    `comparators.metadata`({key}, {sorter})
-Factory for user-defined metadata comparators
-@param key string
-@param sorter string|function "asc", "desc" or custom comparator
-@return fun(a: string, b: string): boolean
+                     `comparators.metadata`({key}, {order})
+Parameters ~
+{key} `(string)`
+{order} `(string|function)`
+Return ~
+`(SortComparator)`
 
 
 ==============================================================================
@@ -180,22 +315,17 @@ Ghost text display for priority-based hints in todo.txt buffers.
 @module "todotxt.ghost_text"
 
 ------------------------------------------------------------------------------
-                                                                           *cfg*
-                                     `cfg`
-@type GhostTextConfig
-
-------------------------------------------------------------------------------
                                                             *ghost_text.setup()*
                            `ghost_text.setup`({opts})
 Initialize ghost text module with configuration options
-@param opts GhostTextConfig? Configuration options
+@param opts GhostTextOptions? Configuration options
 @return nil
 
 ------------------------------------------------------------------------------
                                                            *ghost_text.update()*
                              `ghost_text.update`()
 Update ghost text display for current buffer based on priority patterns
-@return nil
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                   *ghost_text.create_autocmds()*
@@ -207,7 +337,7 @@ Create autocommands for automatic ghost text updates on todo.txt files
                                                            *ghost_text.enable()*
                              `ghost_text.enable`()
 Enable ghost text display and set up autocommands
-@return nil
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                           *ghost_text.disable()*
@@ -219,7 +349,7 @@ Disable ghost text display and clear existing extmarks
                                                            *ghost_text.toggle()*
                              `ghost_text.toggle`()
 Toggle ghost text display between enabled and disabled states
-@return nil
+@return string|nil error Parse error, or nil on success.
 
 
 ==============================================================================
@@ -248,19 +378,23 @@ All callers use parser.parse(line) / parser.build(fields) directly.
 ------------------------------------------------------------------------------
                                                                   *parser.use()*
                              `parser.use`({which})
+Select the parser backend.
 @param which string "regex" or "ts"
 
 ------------------------------------------------------------------------------
                                                                 *parser.parse()*
                              `parser.parse`({line})
-@param line string
-@return ParsedLine
+Parse a task with the selected backend.
+@param line string Task line to parse.
+@return ParsedLine|nil task Parsed task fields, or nil on failure.
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                                 *parser.build()*
                             `parser.build`({fields})
-@param fields ParsedLine
-@return string
+Build a task line from parsed fields.
+@param fields ParsedLine Parsed fields used to build the line.
+@return string line Formatted task line.
 
 
 ==============================================================================
@@ -272,45 +406,45 @@ Priority ring for cycling through todo.txt priority levels.
 @module "todotxt.priority"
 
 ------------------------------------------------------------------------------
+                                                                      *Priority*
+                                   `Priority`
+Class ~
+{Priority}
+
+------------------------------------------------------------------------------
                                                                 *Priority.new()*
                          `Priority.new`({max_priority})
 Creates a new priority ring from "A" up to max_priority.
 @param max_priority string|nil Last priority letter (default "C")
-@return Priority
+@return Priority ring Priority ring.
 
 ------------------------------------------------------------------------------
                                                                *Priority:next()*
                           `Priority:next`({priority})
 Returns the next priority after the given one, or nil at end of range.
 Returns the first priority if given nil.
-@param priority string|nil
-@return string|nil
+@param priority string|nil Current priority, or nil to start the range.
+@return string|nil next_priority Next priority, or nil at the end of the range.
 
 ------------------------------------------------------------------------------
                                                             *Priority:as_list()*
                               `Priority:as_list`()
 Returns the full priority range as a list.
-@return string[]
+@return string[] priorities Priority letters in order.
 
 
 ==============================================================================
 ------------------------------------------------------------------------------
-
-Sorts task lines in the current buffer.
-
-==============================================================================
-@module "todotxt.sorter"
-
-------------------------------------------------------------------------------
-                                                                        *sorter*
-                                    `sorter`
-@class Sorter
+Sort task lines in the current buffer.
 
 ------------------------------------------------------------------------------
                                                                  *sorter.sort()*
                           `sorter.sort`({comparator})
-Creates a sort function with a specific comparator
-@param comparator SortComparator The comparison function to use after completion sorting
+Sort tasks by completion and a comparator.
+Parameters ~
+{comparator} `(SortComparator)`
+Return ~
+`(string|nil)` error
 
 
 ==============================================================================
@@ -336,16 +470,31 @@ Task state: TODO (incomplete) or DONE (completed).
                                                            *task.is_completed()*
                           `task.is_completed`({line})
 Check if a task line is completed
-@param line string
-@return boolean
+@param line string Task line to inspect.
+@return boolean|nil completed True if the task is complete, or nil on failure.
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                                  *task.format()*
                          `task.format`({line}, {state})
 Format a task line to the desired state.
-@param line string
-@param state task.State
-@return string
+@param line string Task line to format.
+@param state task.State Target task state.
+@return string|nil line Task line in the requested state, or nil on failure.
+@return string|nil error Parse error, or nil on success.
+
+------------------------------------------------------------------------------
+                                                              *task.partition()*
+                        `task.partition`({todo}, {done})
+Parameters ~
+{todo} `(string[])`
+{done} `(string[])`
+Return ~
+`(string[])` remaining
+Return ~
+`(integer)` count
+Return ~
+`(string|nil)` error
 
 
 ==============================================================================
@@ -359,47 +508,62 @@ Type definitions for the todotxt plugin
 ------------------------------------------------------------------------------
 Configuration for user-defined metadata tags
 @class MetadataConfig
-@field sort "asc"|"desc"|SortComparator Sorting method
+@field sort "asc"|"desc"|fun(a: string, b: string): boolean Sorting method
 
 ------------------------------------------------------------------------------
 Setup configuration for the todotxt module.
 @class Setup
-@field todotxt string Path to the todo.txt file
-@field donetxt string Path to the done.txt file
-@field ghost_text GhostTextConfig Ghost text configuration options
+@field todotxt? string Path to the todo.txt file
+@field donetxt? string Path to the done.txt file
+@field ghost_text? GhostTextOptions Ghost text configuration options
 @field lsp? boolean Enable in-process LSP (default true)
 @field max_priority string|nil Last priority letter for cycling (default "C")
-@field parser string|nil Parser backend: "regex" or "ts" (default "regex")
-@field ring Priority Priority cycling ring
-@field metadata table<string,MetadataConfig> User-defined metadata tags
+@field parser "regex"|"ts"|nil Parser backend (default "regex")
+@field metadata? table<string,MetadataConfig> User-defined metadata tags
 
 ------------------------------------------------------------------------------
 Ghost text configuration options.
+@class GhostTextOptions
+@field enable? boolean
+@field mappings? table<string, string>
+@field prefix? string
+@field highlight? string
+@field namespace_id? integer
+
+------------------------------------------------------------------------------
+Resolved ghost text configuration.
 @class GhostTextConfig
 @field enable boolean Enable ghost text display
 @field mappings table<string, string> Priority patterns to ghost text mappings
 @field prefix string Prefix to display before ghost text
 @field highlight string Highlight group for ghost text
-@field namespace_id number? Namespace ID for extmarks
+@field namespace_id integer? Namespace ID for extmarks
 
 ------------------------------------------------------------------------------
 Floating window options.
 @class WindowOptions
-@field width number Fraction of editor columns (0-1)
-@field height number Fraction of editor lines (0-1)
-@field border string Border of the window
-@field style string Style of the window
-@field buf number Buffer that the window will be attached
+@field width? number Fraction of editor columns (0-1)
+@field height? number Fraction of editor lines (0-1)
+@field border? string Border of the window
+@field style? string Style of the window
+@field buf? integer Buffer that the window will be attached
 @field title string Title of the window
 
 ------------------------------------------------------------------------------
 Floating window parameters.
 @class WindowParameters
-@field win number ID of the window
-@field buf number ID of the buffer
+@field win integer ID of the window
+@field buf integer ID of the buffer
 
 ------------------------------------------------------------------------------
-@alias SortComparator fun(a: string, b: string): boolean
+@alias SortComparator fun(a: string, b: string, first?: ParsedLine, second?: ParsedLine): boolean|nil, string|nil
+
+------------------------------------------------------------------------------
+@class TodoCapture
+@field name string
+@field text string
+@field col_start integer
+@field col_end integer
 
 ------------------------------------------------------------------------------
 Parsed todo.txt line fields
@@ -418,9 +582,15 @@ Priority ring for cycling through priority levels
 @class Priority
 @field first string First priority in range (always "A")
 @field next fun(self: Priority, priority: string|nil): string|nil Advance to next priority or wrap
-@field as_list fun(): string[]
+@field as_list fun(self: Priority): string[]
 @field range string[]
 @field next_map table<string,string|nil>
+
+------------------------------------------------------------------------------
+@alias todotxt.lsp.Params lsp.InitializeParams|lsp.CompletionParams|lsp.DocumentFormattingParams|lsp.CodeActionParams|lsp.ExecuteCommandParams|lsp.ReferenceParams|lsp.PrepareRenameParams|lsp.RenameParams|nil
+@alias todotxt.lsp.Result lsp.InitializeResult|lsp.CompletionList|lsp.TextEdit[]|lsp.CodeAction[]|lsp.Location[]|lsp.Range|lsp.WorkspaceEdit|table<string, boolean>|nil
+@alias todotxt.lsp.Callback fun(err: lsp.ResponseError|nil, result: todotxt.lsp.Result)
+@alias todotxt.lsp.Handler fun(params: todotxt.lsp.Params, callback: todotxt.lsp.Callback|nil)
 
 ------------------------------------------------------------------------------
 In-process LSP server stub passed to vim.lsp.start.
@@ -440,15 +610,13 @@ Resolved tag at a cursor position.
 
 ------------------------------------------------------------------------------
 @class todotxt.lsp.utils
-@field gather fun(buffer: integer): todotxt.lsp.GatherData
-@field build_items fun(data: todotxt.lsp.GatherData, trigger: string|nil, pos: table|nil): lsp.CompletionItem[]
+@field gather fun(buffer: integer): todotxt.lsp.GatherData|nil, string|nil
+@field build_items fun(data: todotxt.lsp.GatherData, trigger: string|nil, pos: lsp.Position|nil): lsp.CompletionItem[]
 @field get_tag_under_cursor fun(line: string, parsed: ParsedLine, col: integer): todotxt.lsp.Tag|nil
 @field make_locations fun(bufname: string, i: integer, l: string, prefix: string, name: string): lsp.Location[]
 @field make_text_edits fun(i: integer, l: string, prefix: string, name: string, new_name: string): lsp.TextEdit[]
-@field make_location fun(bufname: string, i: integer, l: string, prefix: string, name: string): lsp.Location|nil
-@field make_text_edit fun(i: integer, l: string, prefix: string, name: string, new_name: string): lsp.TextEdit|nil
 @field get_description fun(text: string): string
-@field dispatch fun(handlers: table<string, function>, method: string, ...: any): boolean
+@field dispatch fun(handlers: table<string, todotxt.lsp.Handler>, method: string, params: todotxt.lsp.Params, callback: todotxt.lsp.Callback|nil): boolean
 
 
 ==============================================================================
@@ -465,172 +633,175 @@ General-purpose utilities for the todotxt plugin.
 @type { todotxt: WindowParameters, donetxt: WindowParameters }
 
 ------------------------------------------------------------------------------
-                                                     *utils.get_creation_date()*
-                       `utils.get_creation_date`({line})
-Get the creation date from a task line
-@param line string
-@return string|osdate
+                                                                  *track_file()*
+                          `track_file`({buf}, {path})
+Parameters ~
+{buf} `(integer)`
+{path} `(string)`
 
 ------------------------------------------------------------------------------
-                                                          *utils.get_priority()*
-                          `utils.get_priority`({line})
-Get the priority letter from a task line
-@param line string
-@return string
-
-------------------------------------------------------------------------------
-                                                   *utils.get_comparable_text()*
-                      `utils.get_comparable_text`({line})
-Strip formatting tokens for comparison
-@param line string
-@return string
+                                                   *utils.check_file_conflict()*
+                   `utils.check_file_conflict`({buf}, {path})
+Check whether a loaded buffer conflicts with its file.
+Parameters ~
+{buf} `(integer)` Buffer to check.
+{path} `(string)` File to check.
+Return ~
+`(string|nil)` error
 
 ------------------------------------------------------------------------------
                                                     *utils.buffer_has_content()*
                       `utils.buffer_has_content`({bufnr})
 Check if a buffer has meaningful content
-@param bufnr number|nil
-@return boolean
+@param bufnr integer|nil Buffer handle, or nil for the current buffer.
+@return boolean has_content True if the buffer has nonempty content.
 
 ------------------------------------------------------------------------------
                                                       *utils.extract_priority()*
                         `utils.extract_priority`({line})
 Extract priority and remaining text from a line
-@param line string
-@return string|nil priority
-@return string rest
+@param line string Task line to inspect.
+@return {priority: string|nil, rest: string}|nil result Priority and remaining text, or nil on failure.
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                        *utils.format_new_todo()*
                         `utils.format_new_todo`({input})
 Format a new todo entry with the current date
-@param input string
-@return string
+@param input string Task text entered by the user.
+@return string|nil line Task line with a creation date, or nil on failure.
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                               *utils.abs_path()*
                             `utils.abs_path`({path})
-Absolute form of a path, or an empty string for a nameless buffer
-@param path string|nil
-@return string
+Canonical form of a path, or an empty string for a nameless buffer
+@param path string|nil File path, or nil for an empty result.
+@return string path Absolute path, or an empty string for a nameless buffer.
+
+------------------------------------------------------------------------------
+                                                     *utils.write_file_atomic()*
+                `utils.write_file_atomic`({file_path}, {lines})
+Replace a file without exposing partial writes.
+@param file_path string Destination file path.
+@param lines string[] Lines to write.
+@return string|nil error Write error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                  *utils.update_buffer_if_open()*
-       `utils.update_buffer_if_open`({file_path}, {lines}, {exclude_buf})
+`utils.update_buffer_if_open`({file_path}, {lines}, {exclude_buf}, {persisted})
 Update every loaded buffer for a file, except `exclude_buf`
-@param file_path string
-@param lines string[]
-@param exclude_buf number|nil
+@param file_path string File whose buffers are updated.
+@param lines string[] Replacement lines.
+@param exclude_buf integer|nil Buffer to skip, or nil.
+@param persisted boolean|nil Whether the lines were written to the file.
+@return string|nil error Buffer update error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                             *utils.sort_table()*
                           `utils.sort_table`({sorter})
 Sort lines in the current buffer using a comparator
-@param sorter fun(a: string, b: string): boolean
+@param sorter fun(a: string, b: string): boolean Comparator for two task lines.
+@return string|nil error Sort error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                        *utils.floating.create()*
                         `utils.floating.create`({opts})
 Create a floating window
-@param opts WindowOptions|nil
-@return WindowParameters
+@param opts WindowOptions|nil Window options, including the title.
+@return WindowParameters window Buffer and window handles.
 
 ------------------------------------------------------------------------------
                                                        *utils.floating.toggle()*
              `utils.floating.toggle`({file_path}, {file}, {title})
 Open or close a floating file window
-@param file_path string
-@param file "todotxt"|"donetxt"
-@param title string|nil
+@param file_path string File to open or save.
+@param file "todotxt"|"donetxt" Window state to toggle.
+@param title string|nil Window title, or nil for the default.
+@return string|nil error Window, write, or hint error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                         *utils.floating.close()*
                   `utils.floating.close`({file_path}, {file})
 Save and hide an open floating window.
-@param file_path string
-@param file "todotxt"|"donetxt"
+@param file_path string File to save before hiding.
+@param file "todotxt"|"donetxt" Window state to close.
+@return string|nil error Write error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                          *utils.floating.open()*
               `utils.floating.open`({file_path}, {file}, {title})
 Open a file in a floating window, reusing an existing buffer if available.
-@param file_path string
-@param file "todotxt"|"donetxt"
-@param title string
+@param file_path string File to display.
+@param file "todotxt"|"donetxt" Window state to open.
+@param title string Window title.
+@return string|nil error Window error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                              *utils.get_infos()*
                             `utils.get_infos`({row})
 Get a buffer, row, and line content
 @param row integer|nil 0-indexed row, defaults to the cursor row
-@return integer buf
-@return integer start_row
-@return string line
+@return integer buf Current buffer handle.
+@return integer start_row Zero-indexed row.
+@return string line Text at the row.
 
 ------------------------------------------------------------------------------
                                                              *utils.set_lines()*
            `utils.set_lines`({buf}, {lines}, {start_row}, {end_row})
 Replace lines in a buffer. Defaults to the entire buffer.
-@param buf integer
-@param lines string[]
-@param start_row? integer
-@param end_row? integer
+@param buf integer Buffer to update.
+@param lines string[] Replacement lines.
+@param start_row? integer Zero-indexed start row. Defaults to zero.
+@param end_row? integer Exclusive end row. Defaults to the end of the buffer.
 
 ------------------------------------------------------------------------------
                                                               *utils.set_line()*
                      `utils.set_line`({buf}, {row}, {text})
 Replace a single line in a buffer.
-@param buf integer
-@param row integer
-@param text string
+@param buf integer Buffer to update.
+@param row integer Zero-indexed row.
+@param text string Replacement line.
 
 ------------------------------------------------------------------------------
                                                              *utils.get_lines()*
                 `utils.get_lines`({buf}, {start_row}, {end_row})
 Get lines from a buffer. Defaults to entire current buffer.
-@param buf? integer
-@param start_row? integer
-@param end_row? integer
-@return string[]
+@param buf? integer Buffer handle. Defaults to the current buffer.
+@param start_row? integer Zero-indexed start row. Defaults to zero.
+@param end_row? integer Exclusive end row. Defaults to the end of the buffer.
+@return string[] lines Lines in the requested range.
 
 ------------------------------------------------------------------------------
                                                               *utils.get_line()*
                          `utils.get_line`({buf}, {row})
 Get a single line from a buffer.
-@param buf integer
-@param row integer
-@return string
+@param buf integer Buffer handle.
+@param row integer Zero-indexed row.
+@return string line Text at the requested row.
 
 ------------------------------------------------------------------------------
                                                        *utils.get_file_source()*
                       `utils.get_file_source`({file_path})
 Get the lines and loaded buffer for a file, if any
-@param file_path string
-@return string[]
-@return number|nil
+@param file_path string File path to read.
+@return {lines: string[], buf: integer|nil}|nil source Loaded lines and buffer, or nil on failure.
+@return string|nil error Read error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                        *utils.get_todo_source()*
                        `utils.get_todo_source`({config})
 Get todo.txt lines and active buffer
-@param config Setup
-@return string[]
-@return number|nil
+@param config {todotxt: string} Configuration containing the todo file path.
+@return {lines: string[], buf: integer|nil}|nil source Todo lines and buffer, or nil on failure.
+@return string|nil error Read error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                        *utils.highlight_input()*
                         `utils.highlight_input`({text})
 Highlight todotxt syntax in input text for vim.ui.input
-@param text string
-@return table
-
-------------------------------------------------------------------------------
-                                                    *utils.get_metadata_value()*
-                   `utils.get_metadata_value`({line}, {key})
-Get a metadata value by key from a task line
-@param line string
-@param key string
-@return string|nil
+@param text string Task input to highlight.
+@return table highlights Highlight spans for the input.
 
 
 ==============================================================================
@@ -648,87 +819,98 @@ rename, and diagnostics through Neovim's vim.lsp.start().
                                                                            *lsp*
                                      `lsp`
 @class todotxt.lsp
+@field handlers table<string, todotxt.lsp.Handler>
 
 ------------------------------------------------------------------------------
-                                                                      *bufuri()*
-                                   `bufuri`()
-Returns the URI of the current buffer.
-@return string
-
-------------------------------------------------------------------------------
-                                                                 *resolve_tag()*
-                           `resolve_tag`({position})
-Resolves the +project or @context tag at a cursor position.
-@param position { line: integer, character: integer }
-@return todotxt.lsp.Tag|nil
+                                                                      *commands*
+                                   `commands`
+Type ~
+`({name: string, title: string, method: string}[])`
 
 ------------------------------------------------------------------------------
                                                               *lsp.set_config()*
                             `lsp.set_config`({opts})
-@param opts { ring: Priority, metadata: table<string,MetadataConfig> }
+Set the server configuration.
+@param opts { ring: Priority, metadata?: table<string,MetadataConfig> } Priority ring and metadata configuration.
 @return nil
 
 ------------------------------------------------------------------------------
                                                                    *lsp.start()*
                                `lsp.start`({buf})
-@param buf integer
-@return integer? client_id
+Start the task server for a buffer.
+@param buf integer Buffer to attach to the server.
+@return integer? client_id Client ID, or nil if the server does not start.
 
 ------------------------------------------------------------------------------
                                             *lsp.handlers[Methods.initialize]()*
               `lsp.handlers[Methods.initialize]`({_}, {callback})
-@param _ lsp.InitializeParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.InitializeResult)
+Return the task server capabilities.
+@param _ lsp.InitializeParams Unused initialization parameters.
+@param callback fun(err?: lsp.ResponseError, result: lsp.InitializeResult) Receives the server capabilities.
 @return nil
 
 ------------------------------------------------------------------------------
                                *lsp.handlers[Methods.textDocument_completion]()*
      `lsp.handlers[Methods.textDocument_completion]`({params}, {callback})
-@param params lsp.CompletionParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.CompletionItem[])
+Complete task fields at the cursor.
+@param params lsp.CompletionParams Document position and completion context.
+@param callback fun(err?: lsp.ResponseError, result: lsp.CompletionItem[]|nil) Receives completion items or an LSP error.
 @return nil
 
 ------------------------------------------------------------------------------
                                *lsp.handlers[Methods.textDocument_formatting]()*
-        `lsp.handlers[Methods.textDocument_formatting]`({_}, {callback})
-@param _ lsp.DocumentFormattingParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.TextEdit[])
+     `lsp.handlers[Methods.textDocument_formatting]`({params}, {callback})
+Format task lines in the requested buffer.
+@param params lsp.DocumentFormattingParams Document and formatting options.
+@param callback fun(err?: lsp.ResponseError, result: lsp.TextEdit[]|nil) Receives text edits or an LSP error.
 @return nil
 
 ------------------------------------------------------------------------------
                                *lsp.handlers[Methods.textDocument_codeAction]()*
      `lsp.handlers[Methods.textDocument_codeAction]`({params}, {callback})
-@param _ lsp.CodeActionParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.CodeAction[])
+Return task actions for the requested buffer.
+@param params lsp.CodeActionParams Document range for the action.
+@param callback fun(err?: lsp.ResponseError, result: lsp.CodeAction[]) Receives the available code actions.
 @return nil
 
 ------------------------------------------------------------------------------
                               *lsp.handlers[Methods.workspace_executeCommand]()*
      `lsp.handlers[Methods.workspace_executeCommand]`({params}, {callback})
-@param params lsp.ExecuteCommandParams
-@param callback fun(err?: lsp.ResponseError, result: any)
+Execute a task command in the requested buffer.
+@param params lsp.ExecuteCommandParams Command and optional document arguments.
+@param callback fun(err: lsp.ResponseError|nil, result: table<string, boolean>|nil) Receives the command response or an LSP error.
 @return nil
 
 ------------------------------------------------------------------------------
                                *lsp.handlers[Methods.textDocument_references]()*
      `lsp.handlers[Methods.textDocument_references]`({params}, {callback})
-@param params lsp.ReferenceParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.Location[])
+Find references to a task tag.
+@param params lsp.ReferenceParams Document position of the tag.
+@param callback fun(err?: lsp.ResponseError, result: lsp.Location[]|nil) Receives matching locations.
 @return nil
 
 ------------------------------------------------------------------------------
                             *lsp.handlers[Methods.textDocument_prepareRename]()*
     `lsp.handlers[Methods.textDocument_prepareRename]`({params}, {callback})
-@param params lsp.PrepareRenameParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.PrepareRenameResult?)
+Find the range of a tag to rename.
+@param params lsp.PrepareRenameParams Document position of the tag.
+@param callback fun(err?: lsp.ResponseError, result: lsp.PrepareRenameResult?) Receives the rename range, or nil if no tag exists.
 @return nil
 
 ------------------------------------------------------------------------------
                                    *lsp.handlers[Methods.textDocument_rename]()*
        `lsp.handlers[Methods.textDocument_rename]`({params}, {callback})
-@param params lsp.RenameParams
-@param callback fun(err?: lsp.ResponseError, result: lsp.WorkspaceEdit?)
+Rename matching task tags.
+@param params lsp.RenameParams Document position and new tag name.
+@param callback fun(err?: lsp.ResponseError, result: lsp.WorkspaceEdit?) Receives edits or an LSP error.
 @return nil
+
+------------------------------------------------------------------------------
+                                              *lsp.handlers[Methods.shutdown]()*
+               `lsp.handlers[Methods.shutdown]`({_}, {callback})
+Acknowledge server shutdown.
+@param _ nil Unused shutdown parameters.
+@param callback fun(err: lsp.ResponseError|nil, result: nil) Receives the shutdown response.
 
 
 ==============================================================================
@@ -748,86 +930,66 @@ LSP utility functions for the todotxt plugin.
                                                                 *utils.gather()*
                             `utils.gather`({buffer})
 Scans a buffer for todos-txt tags and returns deduplicated collections.
-@param buffer integer
-@return todotxt.lsp.GatherData
-
-------------------------------------------------------------------------------
-                                                             *completion_item()*
-        `completion_item`({label}, {kind}, {category}, {trigger}, {pos})
-Creates a CompletionItem with optional textEdit for triggered completions.
-@param label string
-@param kind lsp.CompletionItemKind
-@param category string
-@param trigger string|nil
-@param pos table|nil
-@return lsp.CompletionItem
+@param buffer integer Buffer to scan.
+@return todotxt.lsp.GatherData|nil data Deduplicated tags, or nil on failure.
+@return string|nil error Parse error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                            *utils.build_items()*
                  `utils.build_items`({data}, {trigger}, {pos})
 Builds a list of CompletionItem from collected data.
-@param data todotxt.lsp.GatherData
+@param data todotxt.lsp.GatherData Collected task fields.
 @param trigger string|nil The completion trigger character ("(", "+", "@") or nil for manual invocation.
-@param pos table|nil Cursor position { line: integer, character: integer } when triggered.
-@return lsp.CompletionItem[]
+@param pos lsp.Position|nil Cursor position { line: integer, character: integer } when triggered.
+@return lsp.CompletionItem[] items Completion items.
 
 ------------------------------------------------------------------------------
                                                        *utils.get_description()*
                         `utils.get_description`({text})
 Strips +project, @context, and key:value tags from a description.
-@param text string
-@return string
-
-------------------------------------------------------------------------------
-                                                                   *tag_spans()*
-                     `tag_spans`({line}, {prefix}, {name})
-Returns the 1-indexed start and end of every whole tag on a line.
-A tag counts only when whitespace (or the line edge) surrounds it, so
-`+proj` does not match inside `+project` or a word like `a+b`.
-@param line string
-@param prefix string
-@param name string
-@return { s: integer, e: integer }[]
+@param text string Task description to clean.
+@return string description Text without project, context, or metadata tags.
 
 ------------------------------------------------------------------------------
                                                   *utils.get_tag_under_cursor()*
              `utils.get_tag_under_cursor`({line}, {parsed}, {col})
 Finds the +project or @context under the cursor.
-@param line string
-@param parsed ParsedLine
+@param line string Task line to inspect.
+@param parsed ParsedLine Parsed fields for the line.
 @param col integer 0-indexed cursor column
-@return todotxt.lsp.Tag|nil col is 1-indexed start of the prefix
+@return todotxt.lsp.Tag|nil tag Tag at the cursor, or nil if absent. Its column is one-indexed.
 
 ------------------------------------------------------------------------------
                                                         *utils.make_locations()*
          `utils.make_locations`({bufname}, {i}, {l}, {prefix}, {name})
 Creates a Location for every occurrence of a tag on a line.
-@param bufname string
+@param bufname string Document URI.
 @param i integer 1-indexed line number
-@param l string
-@param prefix string
-@param name string
-@return lsp.Location[]
+@param l string Task line to search.
+@param prefix string Tag prefix, such as `+` or `@`.
+@param name string Tag name without its prefix.
+@return lsp.Location[] locations Locations of matching tags.
 
 ------------------------------------------------------------------------------
                                                        *utils.make_text_edits()*
         `utils.make_text_edits`({i}, {l}, {prefix}, {name}, {new_name})
 Creates a TextEdit for every occurrence of a tag rename on a line.
 @param i integer 1-indexed line number
-@param l string
-@param prefix string
-@param name string
-@param new_name string
-@return lsp.TextEdit[]
+@param l string Task line to search.
+@param prefix string Tag prefix, such as `+` or `@`.
+@param name string Current tag name without its prefix.
+@param new_name string Replacement tag name without its prefix.
+@return lsp.TextEdit[] edits Text edits for matching tags.
 
 ------------------------------------------------------------------------------
                                                               *utils.dispatch()*
-                 `utils.dispatch`({handlers}, {method}, {...})
+          `utils.dispatch`({handlers}, {method}, {params}, {callback})
 Dispatches an LSP method call to the matching handler.
-@param handlers table<string, function>
-@param method string
-@vararg any
-@return boolean
+@param handlers table<string, todotxt.lsp.Handler> Handlers indexed by LSP method.
+@param method string LSP method name.
+@param params todotxt.lsp.Params Parameters passed to the handler.
+@param callback todotxt.lsp.Callback|nil Response callback, or nil for a notification.
+@return boolean handled True if a handler exists.
 
 
 ==============================================================================
@@ -846,8 +1008,9 @@ Regex-based todo.txt parser.
 ------------------------------------------------------------------------------
                                                                  *regex.parse()*
                              `regex.parse`({line})
-@param line string
-@return ParsedLine
+Parse a task with regular expressions.
+@param line string Task line to parse.
+@return ParsedLine task Parsed task fields.
 
 ------------------------------------------------------------------------------
 @return todotxt.parser.regex
@@ -860,16 +1023,11 @@ Tree-sitter based todo.txt parser.
 
 The todotxt grammar has no `date` or `priority` children under `done_task`,
 so completion date and priority on completed lines are extracted via regex.
-ts.parse strips the `x YYYY-MM-DD ` prefix before parsing the remainder as
-a `task` node.
+ts.parse strips the completion marker, optional priority, and completion
+date before parsing the remainder as a `task` node.
 
 ==============================================================================
 @module "todotxt.parser.ts"
-
-------------------------------------------------------------------------------
-                                                                   *get_query()*
-                                 `get_query`()
-@return vim.treesitter.Query
 
 ------------------------------------------------------------------------------
                                                                             *ts*
@@ -879,14 +1037,18 @@ a `task` node.
 ------------------------------------------------------------------------------
                                                                  *ts.captures()*
                             `ts.captures`({source})
-@param source string
-@return { name: string, text: string, col_start: integer, col_end: integer }[]
+Collect task captures from a line.
+@param source string Task text to parse.
+@return TodoCapture[]|nil captures Captured fields, or nil on failure.
+@return string|nil error Parser or query error, or nil on success.
 
 ------------------------------------------------------------------------------
                                                                     *ts.parse()*
                                `ts.parse`({line})
-@param line string
-@return ParsedLine
+Parse a task with Tree-sitter.
+@param line string Task line to parse.
+@return ParsedLine|nil task Parsed task fields, or nil on failure.
+@return string|nil error Parser or query error, or nil on success.
 
 ------------------------------------------------------------------------------
 @return todotxt.parser.ts
@@ -903,7 +1065,18 @@ Shared parser utilities.
 ------------------------------------------------------------------------------
                                                                  *utils.empty()*
                                 `utils.empty`()
-@return ParsedLine
+Create an empty parsed task.
+@return ParsedLine task Parsed task with empty fields.
+
+------------------------------------------------------------------------------
+                                                          *utils.collect_tags()*
+                     `utils.collect_tags`({text}, {result})
+Collect whitespace-delimited task tags and return the remaining text.
+Parameters ~
+{text} `(string)` Task description.
+{result} `(ParsedLine)` Parsed task to update.
+Return ~
+`(string)` description Text without recognized tags.
 
 
  vim:tw=78:ts=8:noet:ft=help:norl:

@@ -1,16 +1,129 @@
+--- *todotxt.nvim*
 ---
---- A lua version of the [`todotxt.vim`](https://github.com/freitass/todo.txt-vim) plugin for Neovim.
+--- todotxt.nvim manages todo.txt and done.txt files. It provides task actions,
+--- sorting, optional priority hints, and an in-process LSP server.
+---
+--- Setup ~
+--- *todotxt-setup*
+---
+--- Register the filetype for the files you use, then call setup:
+--- >lua
+---   vim.filetype.add({
+---     filename = { ['todo.txt'] = 'todotxt', ['done.txt'] = 'todotxt' },
+---   })
+---   local err = require('todotxt').setup({
+---     ghost_text = { enable = false },
+---   })
+---   if err then return end
+--- <
+--- Setup returns an error on failure.
+--- All options are optional:
+--- - `todotxt`: todo file. The default is `~/Documents/todo.txt`.
+--- - `donetxt`: completed task file. The default is `~/Documents/done.txt`.
+--- - `max_priority`: last letter in the priority cycle. The default is `C`.
+--- - `parser`: `regex` or `ts`. The default is `regex`.
+--- - `lsp`: start the in-process server for `todotxt` buffers. Default: true.
+--- - `metadata`: map keys to `{ sort = 'asc' }`, `{ sort = 'desc' }`,
+---   or a comparator function. The default is an empty table.
+--- - `ghost_text`: configure priority hints. See |todotxt-ghost-text|.
+---
+--- Requirements ~
+--- *todotxt-requirements*
+---
+--- Use Neovim 0.12 or newer. The default regex parser needs no
+--- Tree-sitter parser. Install the `todotxt` parser for `parser = 'ts'`,
+--- Tree-sitter highlighting, and task capture input highlights.
+---
+--- Commands ~
+--- *todotxt-commands*
+---
+--- - `:TodoTxt` opens or closes the todo file in a floating window.
+--- - `:TodoTxt new` prompts for a task. It adds today's date when needed.
+--- - `:TodoTxt ghost` toggles priority hints.
+--- - `:DoneTxt` opens or closes the completed task file.
+---
+--- The plugin sets no global keymaps. The commands also have Lua functions:
+--- |todotxt.toggle_todotxt()|, |todotxt.toggle_donetxt()|, and
+--- |todotxt.capture()|. Use |todotxt.move_done_tasks()| to move completed
+--- tasks to the done file. Floating windows check for external file changes
+--- before writing and do not force writes to read-only files. Archiving checks
+--- both loaded files for external changes before writing.
+---
+--- Priority and metadata ~
+--- *todotxt-tasks*
+---
+--- |todotxt.toggle_todo_state()| marks or unmarks the current task.
+--- |todotxt.cycle_priority()| cycles from `A` through `max_priority` and
+--- then removes the priority. Sorting functions operate on the current buffer.
+--- Completed tasks follow incomplete tasks.
+---
+--- Configure metadata to add sort actions for your keys:
+--- >lua
+---   require('todotxt').setup({
+---     metadata = {
+---       due = { sort = 'asc' },
+---       effort = { sort = function(a, b) return tonumber(a) < tonumber(b) end },
+---     },
+---   })
+--- <
+--- A comparator receives two metadata values and returns true when the first
+--- value sorts before the second.
+---
+--- Ghost text ~
+--- *todotxt-ghost-text*
+---
+--- Pass `ghost_text` to setup before using `:TodoTxt ghost`. Hints are off
+--- by default. Enable them on setup or toggle them later:
+--- >lua
+---   require('todotxt').setup({
+---     ghost_text = {
+---       enable = true,
+---       mappings = { ['(A)'] = 'today', ['(B)'] = 'tomorrow' },
+---       prefix = ' ',
+---       highlight = 'Comment',
+---     },
+---   })
+--- <
+--- Default hints are `today` for `(A)`, `tomorrow` for `(B)`, and
+--- `this week` for `(C)`. The default prefix is a space and the default
+--- highlight is `Comment`.
+---
+--- LSP ~
+--- *todotxt-lsp*
+---
+--- The in-process server starts for the `todotxt` filetype unless setup uses
+--- `lsp = false`. It provides completion, formatting, code actions, references,
+--- and rename. Completion uses `(` for priorities, `+` for projects, and
+--- `@` for contexts. Manual completion also includes metadata keys.
+---
+--- Formatting places the completion marker, priority, dates, description,
+--- metadata, contexts, and projects in that order. It retains duplicate
+--- metadata entries. Tags use whitespace boundaries. Formatting preserves
+--- embedded punctuation, email addresses, and URLs. References and rename
+--- operate on a project or context tag in the requested buffer.
+---
+--- Development ~
+--- *todotxt-development*
+---
+--- Run `devenv test` for the checks and tests. LuaLS checks ordinary Lua
+--- files, including tests. It does not check Lua inside child-process strings.
+---
+--- Troubleshooting ~
+--- *todotxt-health*
+---
+--- Run `:checkhealth todotxt` to check the configured files and parser.
+--- The Tree-sitter grammar is required only when `parser = 'ts'`. Input
+--- highlighting also uses the grammar when it is available.
 ---
 --- Apache License 2.0 Copyright (c) 2024 Pedro Mendes
 ---
---- ==============================================================================
---- @module "todotxt"
-
-require("todotxt.types")
+---@tag todotxt
+---@tag :TodoTxt
+---@tag :DoneTxt
 
 local todotxt = {}
 
---- @type Setup
+---@private
 local config = {}
 
 local Priority = require("todotxt.priority")
@@ -21,66 +134,75 @@ local sorter = require("todotxt.sorter")
 local task = require("todotxt.task")
 local utils = require("todotxt.utils")
 
---- Opens the todo.txt file in a floating window.
---- @return nil
-todotxt.toggle_todotxt = function() utils.floating.toggle(config.todotxt, "todotxt") end
+--- Open or close the todo file in a floating window.
+---@return string|nil error Window, write, or hint error, or nil on success.
+todotxt.toggle_todotxt = function() return utils.floating.toggle(config.todotxt, "todotxt") end
 
---- Opens the done.txt file in a floating window.
---- @return nil
-todotxt.toggle_donetxt = function() utils.floating.toggle(config.donetxt, "donetxt", "done.txt") end
+--- Open or close the done file in a floating window.
+---@return string|nil error Window, write, or hint error, or nil on success.
+todotxt.toggle_donetxt = function() return utils.floating.toggle(config.donetxt, "donetxt", "done.txt") end
 
---- Toggles the todo state of a line in a todo.txt file.
---- If the line starts with "x YYYY-MM-DD ", it removes it to mark as not done.
---- Otherwise, it adds "x YYYY-MM-DD " at the beginning to mark as done.
---- @param row integer|nil 0-indexed line, defaults to the cursor line
---- @return nil
+--- Mark a task complete or return it to the todo state.
+--- A completed task receives today's completion date.
+---@param row integer|nil 0-indexed line, defaults to the cursor line
+---@return string|nil error Parse or buffer error, or nil on success.
 todotxt.toggle_todo_state = function(row)
   local buf, start_row, line = utils.get_infos(row)
-  local target = task.is_completed(line) and task.State.TODO or task.State.DONE
-  utils.set_line(buf, start_row, task.format(line, target))
+  local completed, err = task.is_completed(line)
+  if err ~= nil or completed == nil then return err or "Could not parse task" end
+  local target = completed and task.State.TODO or task.State.DONE
+  local formatted
+  formatted, err = task.format(line, target)
+  if err ~= nil or formatted == nil then return err or "Could not format task" end
+  local ok
+  ok, err = pcall(utils.set_line, buf, start_row, formatted)
+  if not ok then return tostring(err) end
 end
 
---- Sorts the tasks in the open buffer by completion status, priority, and text.
---- @return nil
-todotxt.sort_tasks = function() sorter.sort(comparators.default) end
+--- Sort tasks by completion status, priority, creation date, and text.
+---@return string|nil error Sort error, or nil on success.
+todotxt.sort_tasks = function() return sorter.sort(comparators.default) end
 
---- Sorts the tasks in the open buffer by priority.
---- @return nil
-todotxt.sort_tasks_by_priority = function() sorter.sort(comparators.priority) end
+--- Sort tasks in the current buffer by priority.
+---@return string|nil error Sort error, or nil on success.
+todotxt.sort_tasks_by_priority = function() return sorter.sort(comparators.priority) end
 
---- Sorts the tasks in the open buffer by project.
---- @return nil
-todotxt.sort_tasks_by_project = function() sorter.sort(comparators.project) end
+--- Sort tasks in the current buffer by project.
+---@return string|nil error Sort error, or nil on success.
+todotxt.sort_tasks_by_project = function() return sorter.sort(comparators.project) end
 
---- Sorts the tasks in the open buffer by context.
---- @return nil
-todotxt.sort_tasks_by_context = function() sorter.sort(comparators.context) end
+--- Sort tasks in the current buffer by context.
+---@return string|nil error Sort error, or nil on success.
+todotxt.sort_tasks_by_context = function() return sorter.sort(comparators.context) end
 
---- Sorts the tasks in the open buffer by due date.
---- @return nil
-todotxt.sort_tasks_by_due_date = function() sorter.sort(comparators.due_date) end
+--- Sort tasks in the current buffer by due date.
+---@return string|nil error Sort error, or nil on success.
+todotxt.sort_tasks_by_due_date = function() return sorter.sort(comparators.due_date) end
 
---- Sort tasks by a user-defined metadata key
---- @param key string
+--- Sort tasks in the current buffer by a configured metadata key.
+---@param key string Configured metadata key.
+---@return string|nil error Sort error, or nil on success.
 todotxt.sort_by_metadata = function(key)
   local meta = config.metadata[key]
   if not meta then return end
 
-  sorter.sort(comparators.metadata(key, meta.sort))
+  return sorter.sort(comparators.metadata(key, meta.sort))
 end
 
---- Cycles the priority of a task between the ring values and no priority.
---- @param row integer|nil 0-indexed line, defaults to the cursor line
---- @return nil
+--- Cycle a task through the configured priorities and no priority.
+---@param row integer|nil 0-indexed line, defaults to the cursor line
+---@return string|nil error Parse or buffer error, or nil on success.
 todotxt.cycle_priority = function(row)
   local buf, start_row, line = utils.get_infos(row)
 
   if line == "" then
-    utils.set_line(buf, start_row, "(" .. config.ring.first .. ") ")
+    local ok, err = pcall(utils.set_line, buf, start_row, "(" .. config.ring.first .. ") ")
+    if not ok then return tostring(err) end
     return
   end
 
-  local parsed = parser.parse(line)
+  local parsed, err = parser.parse(line)
+  if err ~= nil or parsed == nil then return err or "Could not parse task" end
 
   if parsed.priority then
     parsed.priority = config.ring:next(parsed.priority)
@@ -88,164 +210,230 @@ todotxt.cycle_priority = function(row)
     parsed.priority = config.ring.first
   end
 
-  utils.set_line(buf, start_row, parser.build(parsed))
+  local ok
+  ok, err = pcall(utils.set_line, buf, start_row, parser.build(parsed))
+  if not ok then return tostring(err) end
 end
 
---- Captures a new todo entry with the current date.
---- @return nil
-todotxt.capture = function()
-  vim.ui.input({
-    prompt = "New Todo: ",
-    highlight = utils.highlight_input,
-  }, function(input)
-    if not input or input == "" then
-      vim.notify("No input provided.", vim.log.levels.ERROR, { title = "todo.txt" })
+---@param input string|nil
+local function capture_input(input)
+  if not input or input == "" then
+    vim.notify("No input provided.", vim.log.levels.ERROR, { title = "todo.txt" })
+    return
+  end
+
+  local new_todo, err = utils.format_new_todo(input)
+  if err ~= nil or new_todo == nil then
+    vim.notify("Failed to parse task: " .. tostring(err or "Could not format task"), vim.log.levels.ERROR, { title = "todo.txt" })
+    return
+  end
+  local source
+  source, err = utils.get_todo_source(config)
+  if err ~= nil or source == nil then
+    vim.notify("Failed to read " .. config.todotxt .. ": " .. tostring(err or "Could not read todo source"), vim.log.levels.ERROR, { title = "todo.txt" })
+    return
+  end
+
+  local lines, buf = source.lines, source.buf
+  table.insert(lines, new_todo)
+
+  if buf and vim.api.nvim_buf_is_valid(buf) then
+    local changed
+    changed, err = pcall(utils.set_lines, buf, lines)
+    if not changed then
+      vim.notify("Failed to update " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
       return
     end
+    err = utils.update_buffer_if_open(config.todotxt, lines, buf)
+    if err ~= nil then vim.notify("Failed to update " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" }) end
+    return
+  end
 
-    local new_todo = utils.format_new_todo(input)
-    local lines, buf = utils.get_todo_source(config)
+  err = utils.write_file_atomic(config.todotxt, lines)
 
-    table.insert(lines, new_todo)
+  if err ~= nil then
+    vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
+    return
+  end
 
-    if buf and vim.api.nvim_buf_is_valid(buf) then
-      utils.set_lines(buf, lines)
-      utils.update_buffer_if_open(config.todotxt, lines, buf)
-      return
-    end
-
-    local ok, err = pcall(vim.fn.writefile, lines, config.todotxt)
-
-    if not ok or err ~= 0 then
-      vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
-      return
-    end
-
-    utils.update_buffer_if_open(config.todotxt, lines)
-  end)
+  err = utils.update_buffer_if_open(config.todotxt, lines, nil, true)
+  if err ~= nil then vim.notify("Failed to update " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" }) end
 end
 
---- Moves all done tasks from the todo.txt file to the done.txt file.
---- The done.txt write happens first, so a failure never drops tasks.
---- @return nil
+--- Prompt for a task and add its creation date when needed.
+todotxt.capture = function() vim.ui.input({ prompt = "New Todo: ", highlight = utils.highlight_input }, capture_input) end
+
+--- Move completed tasks from the todo file to the done file.
+--- Write the done file first, so a failure never drops tasks.
+---@return string|nil error Read, parse, or write error, or nil on success.
 todotxt.move_done_tasks = function()
-  local todo, todo_buf = utils.get_todo_source(config)
-  local done = utils.get_file_source(config.donetxt)
+  local todo_source, err = utils.get_todo_source(config)
+  if err ~= nil or todo_source == nil then
+    err = err or "Could not read todo source"
+    vim.notify("Failed to read " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
+    return err
+  end
 
-  local remaining_todo_lines = {}
-  local moved_count = 0
+  local done_source
+  done_source, err = utils.get_file_source(config.donetxt)
+  if err ~= nil or done_source == nil then
+    err = err or "Could not read done source"
+    vim.notify("Failed to read " .. config.donetxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
+    return err
+  end
 
-  vim.iter(todo):each(function(line)
-    if task.is_completed(line) then
-      table.insert(done, line)
-      moved_count = moved_count + 1
-      return
-    end
-
-    table.insert(remaining_todo_lines, line)
+  vim.iter({ config.todotxt, config.donetxt }):find(function(path)
+    local target = utils.abs_path(path)
+    return vim.iter(vim.api.nvim_list_bufs()):find(function(buf)
+      if not vim.api.nvim_buf_is_loaded(buf) or utils.abs_path(vim.api.nvim_buf_get_name(buf)) ~= target then return false end
+      err = utils.check_file_conflict(buf, path)
+      return err ~= nil
+    end) ~= nil
   end)
+  if err ~= nil then
+    vim.notify(err, vim.log.levels.ERROR, { title = "todo.txt" })
+    return err
+  end
+
+  local todo, todo_buf, done = todo_source.lines, todo_source.buf, done_source.lines
+  local remaining_todo_lines, moved_count, parse_err = task.partition(todo, done)
+  if parse_err ~= nil then
+    vim.notify("Failed to parse task: " .. tostring(parse_err), vim.log.levels.ERROR, { title = "todo.txt" })
+    return parse_err
+  end
 
   if moved_count == 0 then
     vim.notify("No completed tasks found to move.", vim.log.levels.WARN, { title = "todo.txt" })
     return
   end
 
-  local ok_done, err_done = pcall(vim.fn.writefile, done, config.donetxt)
-
-  if not ok_done or err_done ~= 0 then
-    vim.notify("Failed to write " .. config.donetxt .. ": " .. tostring(err_done), vim.log.levels.ERROR, { title = "todo.txt" })
-    return
+  err = utils.write_file_atomic(config.donetxt, done)
+  if err ~= nil then
+    vim.notify("Failed to write " .. config.donetxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
+    return tostring(err)
   end
 
-  utils.update_buffer_if_open(config.donetxt, done)
+  err = utils.update_buffer_if_open(config.donetxt, done, nil, true)
+  if err ~= nil then
+    vim.notify("Failed to update " .. config.donetxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
+    return err
+  end
 
   if todo_buf and vim.api.nvim_buf_is_valid(todo_buf) then
-    utils.set_lines(todo_buf, remaining_todo_lines)
-    utils.update_buffer_if_open(config.todotxt, remaining_todo_lines, todo_buf)
+    local ok
+    ok, err = pcall(utils.set_lines, todo_buf, remaining_todo_lines)
+    if not ok then
+      vim.notify("Failed to update " .. config.todotxt .. ": " .. tostring(err) .. ". The done file may contain duplicates.", vim.log.levels.ERROR, { title = "todo.txt" })
+      return tostring(err)
+    end
+    ok, err = pcall(vim.api.nvim_buf_call, todo_buf, function() vim.cmd("write") end)
 
-    local ok_write, err_write = vim.api.nvim_buf_call(todo_buf, function() return pcall(vim.cmd, "write") end)
+    if not ok then
+      local restored, restore_err = pcall(utils.set_lines, todo_buf, todo)
+      if not restored then vim.lsp.log.warn("[todotxt] buffer restore failed: " .. tostring(restore_err)) end
+      vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err) .. ". The done file may contain duplicates.", vim.log.levels.ERROR, { title = "todo.txt" })
+      return tostring(err)
+    end
 
-    if not ok_write then
-      vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err_write), vim.log.levels.ERROR, { title = "todo.txt" })
-      return
+    err = utils.update_buffer_if_open(config.todotxt, remaining_todo_lines, todo_buf, true)
+    if err ~= nil then
+      vim.notify("Failed to update " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
+      return err
     end
   else
-    local ok_todo, err_todo = pcall(vim.fn.writefile, remaining_todo_lines, config.todotxt)
+    err = utils.write_file_atomic(config.todotxt, remaining_todo_lines)
 
-    if not ok_todo or err_todo ~= 0 then
-      vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err_todo), vim.log.levels.ERROR, { title = "todo.txt" })
-      return
+    if err ~= nil then
+      vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
+      return tostring(err)
     end
 
-    utils.update_buffer_if_open(config.todotxt, remaining_todo_lines)
+    err = utils.update_buffer_if_open(config.todotxt, remaining_todo_lines, nil, true)
+    if err ~= nil then
+      vim.notify("Failed to update " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
+      return err
+    end
   end
 
   vim.notify(string.format("Moved %d completed task(s) to %s.", moved_count, vim.fs.basename(config.donetxt)), vim.log.levels.INFO, { title = "todo.txt" })
 end
 
---- Toggles ghost text display
---- @return nil
-todotxt.toggle_ghost_text = function() require("todotxt.ghost_text").toggle() end
+--- Toggle priority hints.
+---@return string|nil error Parse error, or nil on success.
+todotxt.toggle_ghost_text = function() return require("todotxt.ghost_text").toggle() end
 
---- Setup function
---- @param opts Setup
+--- Configure todotxt.nvim. See |todotxt-setup| for options and defaults.
+---@param opts? Setup Options that override the defaults.
+---@return string|nil error Setup error, or nil on success.
 todotxt.setup = function(opts)
-  opts = opts or {}
-  config.todotxt = vim.fn.fnamemodify(opts.todotxt or vim.fs.joinpath(vim.env.HOME, "Documents", "todo.txt"), ":p")
-  config.donetxt = vim.fn.fnamemodify(opts.donetxt or vim.fs.joinpath(vim.env.HOME, "Documents", "done.txt"), ":p")
-  config.metadata = opts.metadata or {}
+  local ok, setup_err = pcall(function()
+    opts = opts or {}
+    config.todotxt = vim.fn.fnamemodify(opts.todotxt or vim.fs.joinpath(vim.env.HOME, "Documents", "todo.txt"), ":p")
+    config.donetxt = vim.fn.fnamemodify(opts.donetxt or vim.fs.joinpath(vim.env.HOME, "Documents", "done.txt"), ":p")
+    config.metadata = opts.metadata or {}
 
-  vim.fn.mkdir(vim.fs.dirname(config.todotxt), "p")
-  vim.fn.mkdir(vim.fs.dirname(config.donetxt), "p")
+    if vim.fn.mkdir(vim.fs.dirname(config.todotxt), "p") ~= 1 then error("could not create todo directory") end
+    if vim.fn.mkdir(vim.fs.dirname(config.donetxt), "p") ~= 1 then error("could not create done directory") end
 
-  config.ring = Priority.new(opts.max_priority)
-  parser.use(opts.parser or "regex")
+    config.ring = Priority.new(opts.max_priority)
+    config.parser = opts.parser or "regex"
+    parser.use(config.parser)
 
-  if opts.ghost_text then require("todotxt.ghost_text").setup(opts.ghost_text) end
+    if opts.ghost_text then require("todotxt.ghost_text").setup(opts.ghost_text) end
 
-  if opts.lsp ~= false then
-    lsp.set_config({ ring = config.ring, metadata = config.metadata })
+    local lsp_group = vim.api.nvim_create_augroup("TodoTxtLsp", { clear = true })
+    if opts.lsp ~= false then
+      lsp.set_config({ ring = config.ring, metadata = config.metadata })
 
-    vim.api.nvim_create_autocmd("FileType", {
-      pattern = "todotxt",
-      callback = function(args) lsp.start(args.buf) end,
+      vim.api.nvim_create_autocmd("FileType", {
+        group = lsp_group,
+        pattern = "todotxt",
+        callback = function(args) lsp.start(args.buf) end,
+      })
+    end
+
+    local fd, create_err, create_code = vim.uv.fs_open(config.todotxt, "wx", 420)
+    if not fd and create_code ~= "EEXIST" then error("could not create " .. config.todotxt .. ": " .. tostring(create_err)) end
+    if fd then
+      local closed, close_err = vim.uv.fs_close(fd)
+      if not closed then error("could not close " .. config.todotxt .. ": " .. tostring(close_err)) end
+    end
+
+    vim.api.nvim_create_user_command("TodoTxt", function(args)
+      local cmd = args.fargs[1]
+
+      if not cmd then
+        require("todotxt").toggle_todotxt()
+        return
+      end
+
+      if cmd == "new" then
+        require("todotxt").capture()
+        return
+      end
+
+      if cmd == "ghost" then
+        local err = todotxt.toggle_ghost_text()
+        if err ~= nil then vim.notify("Failed to update priority hints: " .. err, vim.log.levels.ERROR, { title = "todo.txt" }) end
+        return
+      end
+
+      vim.notify("TodoTxt: Unknown command: " .. cmd .. ". Available: new, ghost", vim.log.levels.ERROR)
+    end, {
+      nargs = "?",
+      desc = "TodoTxt commands (default: toggle, 'new': create entry, 'ghost': toggle ghost text)",
+      --- @param arg string
+      complete = function(arg)
+        return vim.iter({ "new", "ghost" }):filter(function(c) return c:find(arg, 1, true) end):totable()
+      end,
     })
-  end
 
-  if not vim.uv.fs_stat(config.todotxt) then vim.fn.writefile({}, config.todotxt) end
-
-  vim.api.nvim_create_user_command("TodoTxt", function(args)
-    local cmd = args.fargs[1]
-
-    if not cmd then
-      require("todotxt").toggle_todotxt()
-      return
-    end
-
-    if cmd == "new" then
-      require("todotxt").capture()
-      return
-    end
-
-    if cmd == "ghost" then
-      require("todotxt").toggle_ghost_text()
-      return
-    end
-
-    vim.notify("TodoTxt: Unknown command: " .. cmd .. ". Available: new, ghost", vim.log.levels.ERROR)
-  end, {
-    nargs = "?",
-    desc = "TodoTxt commands (default: toggle, 'new': create entry, 'ghost': toggle ghost text)",
-    --- @param arg string
-    complete = function(arg)
-      return vim.iter({ "new", "ghost" }):filter(function(c) return c:find(arg, 1, true) end):totable()
-    end,
-  })
-
-  vim.api.nvim_create_user_command("DoneTxt", function() require("todotxt").toggle_donetxt() end, {
-    nargs = 0,
-    desc = "Toggle the done.txt file in a floating window",
-  })
+    vim.api.nvim_create_user_command("DoneTxt", function() require("todotxt").toggle_donetxt() end, {
+      nargs = 0,
+      desc = "Toggle the done.txt file in a floating window",
+    })
+  end)
+  if not ok then return tostring(setup_err) end
 end
 
 todotxt.config = config

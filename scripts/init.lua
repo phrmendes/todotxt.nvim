@@ -1,4 +1,5 @@
-vim.opt.runtimepath:append(vim.uv.cwd())
+vim.opt.runtimepath:prepend(vim.uv.cwd())
+package.path = vim.fs.joinpath(vim.uv.cwd(), "lua", "?.lua") .. ";" .. vim.fs.joinpath(vim.uv.cwd(), "lua", "?", "init.lua") .. ";" .. package.path
 
 vim.filetype.add({
   filename = {
@@ -9,13 +10,12 @@ vim.filetype.add({
 
 M = require("todotxt")
 
-local mini = vim.env.MINI_NVIM
-
-if not mini then error("MINI_NVIM is not set. Run this config inside devenv.") end
+local mini = vim.env.MINI_NVIM ---@type string|nil
+assert(mini and mini ~= "", "MINI_NVIM is not set. Run this config inside devenv.")
 
 vim.opt.runtimepath:append(mini)
 
-local grammars_dir = vim.env.TODOTXT_GRAMMARS
+local grammars_dir = vim.env.TODOTXT_GRAMMARS ---@type string|nil
 
 if grammars_dir then
   local so = vim.fs.joinpath(grammars_dir, "todotxt.so")
@@ -23,7 +23,8 @@ if grammars_dir then
 end
 
 if #vim.api.nvim_list_uis() == 0 then
-  local todo_dir_path = vim.fs.joinpath("/", "tmp", "todotxt.nvim")
+  local test_dir = vim.env.TODOTXT_TEST_DIR ---@type string|nil
+  local todo_dir_path = test_dir or vim.fn.tempname()
   local todo_file_path = vim.fs.joinpath(todo_dir_path, "todo.txt")
 
   vim.fn.mkdir(todo_dir_path, "p")
