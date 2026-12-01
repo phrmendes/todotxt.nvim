@@ -43,6 +43,7 @@ function health.check()
     vim.health.error("todotxt Tree-sitter parser is required for the selected backend")
     return
   end
+
   vim.health.info("todotxt Tree-sitter parser is optional for the regex backend")
 end
 

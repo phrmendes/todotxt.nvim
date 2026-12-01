@@ -24,11 +24,14 @@ function regex.parse(line)
   result.is_completed = line:match(patterns.completed) ~= nil
 
   local stripped = line:gsub(patterns.completed, "")
+
   stripped = stripped:gsub("^%s*%((%a)%)%s*", function(letter)
     result.priority = letter:upper()
     return ""
   end, 1)
+
   stripped = stripped:gsub("^%s*", "")
+
   if result.is_completed and not result.priority then
     ---@param date string
     ---@param letter string
@@ -36,6 +39,7 @@ function regex.parse(line)
       result.priority = letter:upper()
       return date .. " "
     end
+
     stripped = stripped:gsub("^(" .. patterns.date .. ")%s+%((%a)%)%s+", take_priority, 1)
   end
 

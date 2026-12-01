@@ -1,6 +1,5 @@
 :DoneTxt	todotxt.txt	/*:DoneTxt*
 :TodoTxt	todotxt.txt	/*:TodoTxt*
-capture_input()	todotxt.txt	/*capture_input()*
 todotxt	todotxt.txt	/*todotxt*
 todotxt-commands	todotxt.txt	/*todotxt-commands*
 todotxt-development	todotxt.txt	/*todotxt-development*

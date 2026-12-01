@@ -34,7 +34,9 @@ T["ghost_text.update()"]["returns query errors without throwing"] = function()
     require("todotxt.parser").use("ts")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "(A) Task" })
     local get = vim.treesitter.query.get
+
     vim.treesitter.query.get = function() return nil end
+
     local ok, err = pcall(require("todotxt.ghost_text").update)
     vim.treesitter.query.get = get
     return { ok = ok, err = err or vim.NIL }
@@ -42,6 +44,7 @@ T["ghost_text.update()"]["returns query errors without throwing"] = function()
 
   eq(result.ok, true)
   local err = result.err
+
   assert(type(err) == "string")
   eq(err:find("failed to load queries/todotxt/parser.scm", 1, true) ~= nil, true)
 end
@@ -138,17 +141,21 @@ T["ghost_text.disable()"]["clears all buffers and reconfiguration restores updat
   ---@type {enabled: integer[], disabled: integer[], reconfigured: integer[]}
   local result = child.lua([[
     local ghost = require("todotxt.ghost_text")
+
     ghost.setup({ enable = true })
     local first_buf = vim.api.nvim_get_current_buf()
+
     vim.api.nvim_buf_set_lines(first_buf, 0, -1, false, { "(A) First" })
     assert(not ghost.update())
 
     local second_buf = vim.api.nvim_create_buf(true, false)
+
     vim.api.nvim_set_current_buf(second_buf)
     vim.api.nvim_buf_set_lines(second_buf, 0, -1, false, { "(B) Second" })
     assert(not ghost.update())
 
     local namespace = vim.api.nvim_get_namespaces().todotxt_ghost_text
+
     local function counts()
       return {
         #vim.api.nvim_buf_get_extmarks(first_buf, namespace, 0, -1, {}),
@@ -157,8 +164,10 @@ T["ghost_text.disable()"]["clears all buffers and reconfiguration restores updat
     end
 
     local enabled_counts = counts()
+
     ghost.setup({ enable = false })
     local disabled_counts = counts()
+
     ghost.setup({ enable = true })
     vim.api.nvim_set_current_buf(first_buf)
     assert(not ghost.update())
@@ -168,6 +177,7 @@ T["ghost_text.disable()"]["clears all buffers and reconfiguration restores updat
       reconfigured = counts(),
     }
   ]])
+
   eq(result, { enabled = { 1, 1 }, disabled = { 0, 0 }, reconfigured = { 1, 0 } })
 end
 

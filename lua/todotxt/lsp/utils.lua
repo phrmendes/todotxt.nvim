@@ -80,13 +80,17 @@ function utils.gather(buffer)
 
   vim.iter(lines):each(function(line)
     if failure ~= nil then return end
+
     local parsed, err = parser.parse(line)
     if err ~= nil or parsed == nil then
       failure = err or "Could not parse task"
       return
     end
+
     vim.iter(parsed.projects):each(function(p) projects[p] = true end)
+
     vim.iter(parsed.contexts):each(function(c) contexts[c] = true end)
+
     vim.iter(parsed.kv):each(function(k, v)
       kv.keys[k] = true
       if not kv.values[k] then kv.values[k] = {} end
@@ -95,6 +99,7 @@ function utils.gather(buffer)
   end)
 
   if failure ~= nil then return nil, failure end
+
   return { projects = projects, contexts = contexts, kv = kv }
 end
 
@@ -110,28 +115,35 @@ function utils.build_items(data, trigger, pos)
   local categories = {
     {
       cond = function() return (all or trigger == "(") and data.ring end,
+
       src = data.ring and data.ring:as_list() or {},
       prefix = "(",
       suffix = ")",
       kind = Kind.Keyword,
       cat = "Priority",
     },
+
     {
       cond = function() return all or trigger == "+" end,
+
       src = data.projects,
       prefix = "+",
       kind = Kind.Struct,
       cat = "Project",
     },
+
     {
       cond = function() return all or trigger == "@" end,
+
       src = data.contexts,
       prefix = "@",
       kind = Kind.Variable,
       cat = "Context",
     },
+
     {
       cond = function() return all end,
+
       src = data.kv.keys,
       prefix = "",
       suffix = ":",
@@ -166,15 +178,19 @@ function utils.get_tag_under_cursor(line, parsed, col)
   local tags = {} ---@type {prefix: string, name: string}[]
 
   vim.iter(parsed.projects):each(function(n) table.insert(tags, { prefix = "+", name = n }) end)
+
   vim.iter(parsed.contexts):each(function(n) table.insert(tags, { prefix = "@", name = n }) end)
 
   local result = nil ---@type todotxt.lsp.Tag|nil
   vim.iter(tags):find(function(tag)
     local span = vim.iter(tag_spans(line, tag.prefix, tag.name)):find(function(item) return col >= item.s - 1 and col < item.e end)
+
     if not span then return false end
+
     result = { prefix = tag.prefix, name = tag.name, col = span.s }
     return true
   end)
+
   return result
 end
 
@@ -239,7 +255,7 @@ function utils.dispatch(handlers, method, params, callback)
   if not handler then return false end
 
   local responded = false
-  --- Send at most one response to a request.
+
   --- @param err lsp.ResponseError|nil LSP error, or nil on success.
   --- @param result? todotxt.lsp.Result Response value, or nil.
   ---@private
@@ -249,6 +265,7 @@ function utils.dispatch(handlers, method, params, callback)
     responded = true
     if callback then callback(err, result) end
   end
+
   local ok, err = pcall(handler, params, callback and respond or nil)
   if not ok then
     if callback and not responded then

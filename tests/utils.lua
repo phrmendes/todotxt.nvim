@@ -29,6 +29,7 @@ M.new_child_set = function()
           error(err, 0)
         end
       end,
+
       post_case = function()
         local stopped, stop_err = pcall(child.stop)
         local dir = temp_dir
@@ -45,6 +46,7 @@ M.new_child_set = function()
         if not stopped then error(stop_err, 0) end
         if cleanup_err then error(cleanup_err, 0) end
       end,
+
       post_once = function() child.stop() end,
     },
   })
@@ -62,6 +64,7 @@ M.mock.input = function(child, response) child.lua(string.format([[vim.ui.input 
 M.mock.notify = function(child)
   child.lua([[
     _G.mocked_notify = {}
+
     vim.notify = function(msg, level)
       _G.mocked_notify[1] = msg
       _G.mocked_notify[2] = level
@@ -181,6 +184,7 @@ end
 ---@return string done_path
 M.setup_temp_files = function(child, tasks, todo_suffix, done_suffix)
   local todo_path, done_path = M.create_temp_file_paths(child, todo_suffix, done_suffix)
+
   M.create_test_todo_file(child, todo_path, tasks)
   child.lua([[local todo, done = ...; M.setup({ todotxt = todo, donetxt = done })]], { todo_path, done_path })
   local bufnr = child.lua("M.toggle_todotxt(); return vim.api.nvim_get_current_buf()") ---@type integer
@@ -205,10 +209,12 @@ end
 M.cleanup_files = function(child, ...)
   vim.iter({ ... }):each(function(path)
     if not path then return end
+
     if child.lua_get(string.format("vim.fn.isdirectory(%q)", path)) == 1 then
       child.lua(string.format("vim.fn.delete(%q, 'rf')", path))
       return
     end
+
     if child.lua_get(string.format("vim.fn.filereadable(%q)", path)) == 1 then child.lua(string.format("vim.fn.delete(%q)", path)) end
   end)
 end
@@ -280,6 +286,7 @@ end
 ---@param config table? Ghost text configuration options
 M.setup_ghost_text = function(child, config)
   local setup_config = config or { enable = true }
+
   child.lua(string.format("require('todotxt.ghost_text').setup(%s)", vim.inspect(setup_config)))
   child.lua("require('todotxt.ghost_text').update()")
   child.lua("ns_id = vim.api.nvim_get_namespaces()['todotxt_ghost_text']")
@@ -303,6 +310,7 @@ M.call_lsp_handler = function(child, method, params)
   child.lua(string.format(
     [[
       local lsp = require("todotxt.lsp")
+
       lsp.handlers[%q](%s, function(err, result)
         _G.lsp_err = err
         _G.lsp_result = result
@@ -320,6 +328,7 @@ end
 ---@return string done_path
 M.setup_lsp_test = function(child, tasks)
   local todo_path, done_path = M.create_temp_file_paths(child, "todo.txt", "done.txt")
+
   M.create_test_todo_file(child, todo_path, tasks)
 
   child.lua(string.format(
@@ -327,6 +336,7 @@ M.setup_lsp_test = function(child, tasks)
       M = require("todotxt")
       M.setup({ todotxt = %q, donetxt = %q })
       local lsp = require("todotxt.lsp")
+
       lsp.set_config({ ring = M.config.ring })
       M.toggle_todotxt()
     ]],

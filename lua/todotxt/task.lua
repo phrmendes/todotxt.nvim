@@ -24,6 +24,7 @@ task.State = {
 task.is_completed = function(line)
   local parsed, err = parser.parse(line)
   if err ~= nil or parsed == nil then return nil, err or "Could not parse task" end
+
   return parsed.is_completed
 end
 
@@ -48,6 +49,7 @@ task.format = function(line, state)
   return parser.build(parsed)
 end
 
+--- Separate completed tasks from remaining tasks.
 ---@param todo string[]
 ---@param done string[]
 ---@return string[] remaining
@@ -59,18 +61,22 @@ function task.partition(todo, done)
 
   vim.iter(todo):each(function(line)
     if failure ~= nil then return end
+
     local completed, err = task.is_completed(line)
     if err ~= nil then
       failure = err
       return
     end
+
     if completed then
       table.insert(done, line)
       count = count + 1
       return
     end
+
     table.insert(remaining, line)
   end)
+
   return remaining, count, failure
 end
 

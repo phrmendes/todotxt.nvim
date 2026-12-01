@@ -30,13 +30,18 @@ vim
       local result = child.lua(
         [[
           local method, params = ...
+
           require("todotxt.parser").use("ts")
           local get = vim.treesitter.query.get
+
           vim.treesitter.query.get = function() return nil end
+
           local calls, response = 0, nil
+
           require("todotxt.lsp").handlers[method](params, function(err)
             calls, response = calls + 1, err
           end)
+
           vim.treesitter.query.get = get
           return { calls = calls, message = response and response.message or "", line = vim.api.nvim_get_current_line() }
         ]],
@@ -57,12 +62,16 @@ T["completion"]["reports query failure once"] = function()
   local result = child.lua([[
     require("todotxt.parser").use("ts")
     local get = vim.treesitter.query.get
+
     vim.treesitter.query.get = function() return nil end
+
     local calls, response = 0, nil
     local handler = require("todotxt.lsp").handlers[vim.lsp.protocol.Methods.textDocument_completion]
+
     handler({ textDocument = { uri = "" }, position = { line = 0, character = 0 } }, function(err)
       calls, response = calls + 1, err
     end)
+
     vim.treesitter.query.get = get
     return { calls = calls, message = response and response.message or "" }
   ]])
@@ -77,12 +86,16 @@ T["completion"]["command reports a query error without changing the task"] = fun
   local result = child.lua([[
     require("todotxt.parser").use("ts")
     local get = vim.treesitter.query.get
+
     vim.treesitter.query.get = function() return nil end
+
     local calls, response = 0, nil
     local handler = require("todotxt.lsp").handlers[vim.lsp.protocol.Methods.workspace_executeCommand]
+
     handler({ command = "todotxt.cycle_priority", arguments = { { line = 0 } } }, function(err)
       calls, response = calls + 1, err
     end)
+
     vim.treesitter.query.get = get
     return { calls = calls, message = response and response.message or "", line = vim.api.nvim_get_current_line() }
   ]])
@@ -97,10 +110,12 @@ T["completion"]["uses tags from the requested buffer"] = function()
   ---@type string
   local uri = child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
+
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Target +project" })
     return vim.uri_from_bufnr(buf)
   ]])
+
   utils.call_lsp_handler(child, "textDocument/completion", {
     textDocument = { uri = uri },
     position = { line = 0, character = 0 },
@@ -108,6 +123,7 @@ T["completion"]["uses tags from the requested buffer"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(item) return item.label end):totable()
 
   eq(vim.list_contains(labels, "+project"), true)
@@ -123,6 +139,7 @@ T["completion"]["shows all priorities for current ring"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
@@ -148,6 +165,7 @@ T["completion"]["shows all projects from buffer"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "+myproject"), true)
@@ -163,6 +181,7 @@ T["completion"]["shows all contexts from buffer"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "@home"), true)
@@ -178,6 +197,7 @@ T["completion"]["shows dotted projects and contexts"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "+home.kitchen"), true)
@@ -193,6 +213,7 @@ T["completion"]["shows all key: prefixes from buffer"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "due:"), true)
@@ -209,6 +230,7 @@ T["completion"]["@ trigger restricts to contexts only"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "@home"), true)
@@ -226,6 +248,7 @@ T["completion"]["+ trigger restricts to projects only"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "+myproject"), true)
@@ -243,6 +266,7 @@ T["completion"]["( trigger restricts to priorities only"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
@@ -259,6 +283,7 @@ T["completion"]["deduplicates repeated tags"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local count = vim.iter(items):filter(function(i) return i.label == "+proj" end):totable()
 
   eq(1, #count)
@@ -273,6 +298,7 @@ T["completion"]["returns priorities even for empty buffer"] = function()
 
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
+
   local labels = vim.iter(items):map(function(i) return i.label end):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
@@ -282,6 +308,7 @@ end
 
 T["formatting"] = test.new_set()
 
+--- Format a task twice with each parser.
 ---@param line string
 ---@return {backend: string, formatted: string, repeated_edits: integer}[]
 local function format_with_both_parsers(line)
@@ -296,12 +323,16 @@ local function format_with_both_parsers(line)
       parser.use(backend)
       vim.api.nvim_buf_set_lines(0, 0, -1, false, { line })
       local edits, failure
+
       handler({ textDocument = { uri = "" } }, function(err, result) failure, edits = err, result end)
+
       assert(not failure, vim.inspect(failure))
       local formatted = edits[1] and edits[1].newText or line
 
       vim.api.nvim_buf_set_lines(0, 0, -1, false, { formatted })
+
       handler({ textDocument = { uri = "" } }, function(err, result) failure, edits = err, result end)
+
       assert(not failure, vim.inspect(failure))
       return { backend = backend, formatted = formatted, repeated_edits = #edits }
     end):totable()
@@ -335,10 +366,12 @@ T["formatting"]["uses the requested buffer when another buffer is current"] = fu
   ---@type string
   local uri = child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
+
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Target +project @context" })
     return vim.uri_from_bufnr(buf)
   ]])
+
   utils.call_lsp_handler(child, "textDocument/formatting", { textDocument = { uri = uri } })
 
   ---@type lsp.TextEdit[]
@@ -471,16 +504,20 @@ T["code_action"]["executes the action in the requested buffer"] = function()
   ---@type {target: string, current: string}
   local result = child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
+
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Target task" })
     local lsp = require("todotxt.lsp")
     local methods = vim.lsp.protocol.Methods
     local action
+
     lsp.handlers[methods.textDocument_codeAction]({
       textDocument = { uri = vim.uri_from_bufnr(buf) },
       range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
     }, function(_, actions) action = actions[1].command end)
+
     lsp.handlers[methods.workspace_executeCommand](action, function() end)
+
     return { current = vim.api.nvim_get_current_line(), target = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] }
   ]])
 
@@ -497,6 +534,7 @@ T["code_action"]["returns all expected action commands"] = function()
 
   ---@type {title: string, command: {command: string}}[]
   local actions = child.lua_get("_G.lsp_result")
+
   local titles = vim.iter(actions):map(function(a) return a.title end):totable()
 
   eq(vim.list_contains(titles, "Toggle done"), true)
@@ -552,6 +590,7 @@ end
 T["code_action"]["includes metadata sort commands when configured"] = function()
   local tasks = { "Task tag:alpha", "Task tag:gamma", "Task tag:beta" }
   local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
+
   utils.create_test_todo_file(child, todo_path, tasks)
 
   child.lua(string.format(
@@ -571,6 +610,7 @@ T["code_action"]["includes metadata sort commands when configured"] = function()
 
   ---@type {title: string, command: {command: string}}[]
   local actions = child.lua_get("_G.lsp_result")
+
   local titles = vim.iter(actions):map(function(a) return a.title end):totable()
 
   eq(vim.list_contains(titles, "Sort by tag"), true)
@@ -579,6 +619,7 @@ end
 T["execute_command"]["dispatches metadata sort by key"] = function()
   local tasks = { "Task tag:gamma", "Task tag:alpha", "Task tag:beta" }
   local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
+
   utils.create_test_todo_file(child, todo_path, tasks)
 
   child.lua(string.format(
@@ -673,10 +714,12 @@ T["references"]["uses the requested non-current buffer"] = function()
   ---@type string
   local uri = child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
+
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Café +project", "Other +project" })
     return vim.uri_from_bufnr(buf)
   ]])
+
   utils.call_lsp_handler(child, "textDocument/references", {
     textDocument = { uri = uri },
     position = { line = 0, character = 7 },
@@ -855,10 +898,12 @@ T["rename"]["uses UTF-8 positions in a non-current buffer"] = function()
   ---@type string
   local uri = child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
+
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Café +proj", "Another +proj" })
     return vim.uri_from_bufnr(buf)
   ]])
+
   utils.call_lsp_handler(child, "textDocument/rename", {
     textDocument = { uri = uri },
     position = { line = 0, character = 7 },
@@ -948,6 +993,7 @@ end
 
 T["initialize"]["declares metadata commands when configured"] = function()
   local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
+
   utils.create_test_todo_file(child, todo_path, { "Task one" })
 
   child.lua(string.format(
@@ -975,14 +1021,22 @@ T["setup replaces and removes filetype hooks"] = function()
   local result = child.lua(string.format(
     [[
       local starts = 0
+
       require("todotxt.lsp").start = function() starts = starts + 1 end
+
       local opts = { todotxt = %q, donetxt = %q }
+
       M.setup(opts)
       M.setup(opts)
+
       vim.api.nvim_exec_autocmds("FileType", { pattern = "todotxt" })
+
       local after_enabled = starts
+
       M.setup({ todotxt = %q, donetxt = %q, lsp = false })
+
       vim.api.nvim_exec_autocmds("FileType", { pattern = "todotxt" })
+
       return { after_enabled, starts }
     ]],
     todo,
@@ -1000,18 +1054,24 @@ T["LSP handler errors produce a single response"] = function()
     local lsp = require("todotxt.lsp")
     local original = vim.lsp.start
     local rpc
+
     vim.lsp.start = function(config)
       rpc = config.cmd({ on_exit = function() end })
+
       return 1
     end
+
     lsp.handlers["test/failure"] = function() error("expected failure") end
+
     lsp.start(vim.api.nvim_get_current_buf())
     vim.lsp.start = original
     local calls, response = 0
+
     rpc.request("test/failure", {}, function(err)
       calls = calls + 1
       response = err
     end)
+
     return { calls = calls, code = response and response.code }
   ]])
 
@@ -1024,11 +1084,14 @@ T["execute_command"]["rejects malformed arguments without editing tasks"] = func
   local result = child.lua([[
     local lsp = require("todotxt.lsp")
     local invalid = { false, { false }, { { uri = 12 } }, { { line = -1 } }, { { line = 1.5 } } }
+
     return vim.iter(invalid):map(function(arguments)
       local calls, response = 0, nil
+
       local ok = pcall(lsp.handlers["workspace/executeCommand"], { command = "todotxt.cycle_priority", arguments = arguments }, function(err)
         calls, response = calls + 1, err
       end)
+
       return { ok = ok, calls = calls, code = response and response.code, line = vim.api.nvim_get_current_line() }
     end):totable()
   ]])
@@ -1045,18 +1108,24 @@ T["execute_command"]["each fixed action invokes its matching operation"] = funct
   ---@type string[]
   local result = child.lua([[
     local lsp = require("todotxt.lsp")
+
     lsp.set_config({ ring = M.config.ring })
     local names = { "toggle_todo_state", "cycle_priority", "sort_tasks", "sort_tasks_by_priority", "sort_tasks_by_project", "sort_tasks_by_context", "sort_tasks_by_due_date", "move_done_tasks" }
     local called = {}
+
     vim.iter(names):each(function(name) M[name] = function() table.insert(called, name) end end)
+
     local actions
+
     lsp.handlers["textDocument/codeAction"]({
       textDocument = { uri = vim.uri_from_bufnr(0) },
       range = { start = { line = 0 } },
     }, function(_, value) actions = value end)
+
     vim.iter(actions):each(function(action)
       lsp.handlers["workspace/executeCommand"](action.command, function(err) assert(not err) end)
     end)
+
     return called
   ]])
 

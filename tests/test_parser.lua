@@ -21,7 +21,9 @@ T["query_errors"]["returns a missing query error without throwing"] = function()
   ---@type {ok: boolean, task: userdata, err: string|userdata}
   local result = child.lua([[
     local get = vim.treesitter.query.get
+
     vim.treesitter.query.get = function() return nil end
+
     local ok, task, err = pcall(require("todotxt.parser.ts").parse, "(A) Task +project")
     vim.treesitter.query.get = get
     return { ok = ok, task = task or vim.NIL, err = err or vim.NIL }
@@ -30,6 +32,7 @@ T["query_errors"]["returns a missing query error without throwing"] = function()
   eq(result.ok, true)
   eq(result.task, vim.NIL)
   local err = result.err
+
   assert(type(err) == "string")
   eq(err:find("failed to load queries/todotxt/parser.scm", 1, true) ~= nil, true)
 end
@@ -38,9 +41,11 @@ T["query_errors"]["returns parser exceptions as errors"] = function()
   ---@type {ok: boolean, task: userdata, err: string|userdata}
   local result = child.lua([[
     local get = vim.treesitter.get_parser
+
     vim.treesitter.get_parser = function()
       return { parse = function() error("parser failed") end }
     end
+
     local ok, task, err = pcall(require("todotxt.parser.ts").parse, "Task +project")
     vim.treesitter.get_parser = get
     return { ok = ok, task = task or vim.NIL, err = err or vim.NIL }
@@ -49,6 +54,7 @@ T["query_errors"]["returns parser exceptions as errors"] = function()
   eq(result.ok, true)
   eq(result.task, vim.NIL)
   local err = result.err
+
   assert(type(err) == "string")
   eq(err:find("parser failed", 1, true) ~= nil, true)
 end
@@ -57,15 +63,21 @@ T["query_errors"]["parser acquisition failures leave task text unchanged"] = fun
   ---@type {missing_error: string, thrown_error: string, empty_error: string, lines: string[]}
   local result = child.lua([[
     local parser = require("todotxt.parser")
+
     parser.use("ts")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "(B) Work" })
     local original = vim.treesitter.get_parser
 
     vim.treesitter.get_parser = function() return nil, "missing parser" end
+
     local missing_error = require("todotxt").cycle_priority() or ""
+
     vim.treesitter.get_parser = function() error("parser acquisition failed") end
+
     local thrown_error = require("todotxt").cycle_priority() or ""
+
     vim.treesitter.get_parser = function() return { parse = function() return {} end } end
+
     local empty_error = require("todotxt").cycle_priority() or ""
 
     vim.treesitter.get_parser = original
@@ -76,6 +88,7 @@ T["query_errors"]["parser acquisition failures leave task text unchanged"] = fun
       lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
     }
   ]])
+
   assert(result.missing_error:find("missing parser", 1, true))
   assert(result.thrown_error:find("parser acquisition failed", 1, true))
   assert(result.empty_error:find("Could not parse todo.txt tree", 1, true))
@@ -97,6 +110,7 @@ vim
         [[
           local line = ...
           local value, err = require("todotxt.utils").extract_priority(line)
+
           return { value = value or vim.NIL, err = err or vim.NIL }
         ]],
         { case.line }
@@ -238,9 +252,11 @@ T["tree_sitter"]["matches regex parsing for representative tasks"] = function()
       "Task rec:+1w alice@example.com https://example.com/a+b +work @desk",
     }
     local regex, ts = require("todotxt.parser.regex"), require("todotxt.parser.ts")
+
     return vim.iter(cases):map(function(line)
       local regex_task = assert(regex.parse(line))
       local ts_task, err = ts.parse(line)
+
       assert(ts_task, err)
       return { line = line, regex = regex_task, treesitter = ts_task }
     end):totable()
@@ -258,10 +274,13 @@ T["tree_sitter"]["both backends preserve description dates"] = function()
       { line = "x 2025-03-03 2025-01-01 2025-02-02 Review launch", description = "2025-02-02 Review launch", creation = "2025-01-01", completion = "2025-03-03" },
     }
     local results = {}
+
     vim.iter({ "regex", "ts" }):each(function(backend)
       parser.use(backend)
+
       vim.iter(cases):each(function(case)
         local parsed, err = parser.parse(case.line)
+
         assert(parsed, err)
         table.insert(results, {
           backend = backend,
@@ -274,8 +293,10 @@ T["tree_sitter"]["both backends preserve description dates"] = function()
         })
       end)
     end)
+
     return results
   ]])
+
   vim.iter(results):each(function(case)
     eq(case.built, case.line)
     eq(case.description, "2025-02-02 Review launch")
@@ -288,6 +309,7 @@ T["tree_sitter"]["keeps tags and metadata in the description"] = function()
   ---@type TodoTestBuiltLine
   local result = child.lua([[
     local parser = require("todotxt.parser")
+
     parser.use("ts")
     local parsed = parser.parse("(A) 2025-01-01 Pay +home @desk due:2025-02-01")
     parsed.built = parser.build(parsed)
@@ -307,6 +329,7 @@ T["tree_sitter"]["round-trips a completed task with priority and metadata"] = fu
   local result = child.lua(string.format(
     [[
       local parser = require("todotxt.parser")
+
       parser.use("ts")
       local parsed = parser.parse(%q)
       return { completed = parsed.is_completed, built = parser.build(parsed) }
@@ -322,6 +345,7 @@ T["tree_sitter"]["ignores a mid-line priority"] = function()
   ---@type ParsedLine
   local result = child.lua([[
     local parser = require("todotxt.parser")
+
     parser.use("ts")
     return parser.parse("Explain (A) option")
   ]])
@@ -376,6 +400,7 @@ T["construct"]["build_line roundtrip"] = function()
     [[
       local parser = require("todotxt.parser")
       local parsed = parser.parse(%q)
+
       return parser.build(parsed)
     ]],
     original

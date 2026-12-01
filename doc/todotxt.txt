@@ -198,12 +198,6 @@ Return ~
 `(string|nil)` error Parse or buffer error, or nil on success.
 
 ------------------------------------------------------------------------------
-                                                               *capture_input()*
-                            `capture_input`({input})
-Parameters ~
-{input} `(string|nil)`
-
-------------------------------------------------------------------------------
                                                              *todotxt.capture()*
                               `todotxt.capture`()
 Prompt for a task and add its creation date when needed.

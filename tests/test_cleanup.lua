@@ -11,19 +11,24 @@ T["cleanup preserves unrelated files"] = function()
     hooks = opts.hooks
     return original(opts)
   end
+
   rawset(test, "new_set", capture)
   local child = utils.new_child_set()
+
   rawset(test, "new_set", original)
 
   local dir = vim.fn.tempname()
+
   vim.fn.mkdir(dir, "p")
   local sentinel = vim.fs.joinpath(dir, "test_unrelated")
+
   vim.fn.writefile({ "keep" }, sentinel)
   assert(hooks)
   hooks.pre_case()
   child.api.nvim_set_current_dir(dir)
   hooks.post_case()
   local exists = vim.uv.fs_stat(sentinel) ~= nil
+
   hooks.post_once()
   vim.fn.delete(dir, "rf")
   eq(exists, true)
@@ -38,16 +43,20 @@ T["child startup failure restores the environment and removes its directory"] = 
     hooks = opts.hooks
     return original_set(opts)
   end
+
   rawset(test, "new_set", capture)
+
   rawset(test, "new_child_neovim", function()
     return {
       restart = function()
         temp_path = vim.env.TODOTXT_TEST_DIR
         error("startup failed")
       end,
+
       stop = function() end,
     }
   end)
+
   local previous = vim.env.TODOTXT_TEST_DIR
   vim.env.TODOTXT_TEST_DIR = "previous-value"
   utils.new_child_set()
@@ -72,18 +81,24 @@ T["cleanup reports a directory stat failure"] = function()
     hooks = opts.hooks
     return original(opts)
   end
+
   rawset(test, "new_set", capture)
   local child = utils.new_child_set()
+
   rawset(test, "new_set", original)
   assert(hooks)
   hooks.pre_case()
   local dir = child.lua_get("vim.env.TODOTXT_TEST_DIR") ---@type string
   local stat = vim.uv.fs_stat
+
   rawset(vim.uv, "fs_stat", function(path, ...)
     if path == dir then return nil, "injected stat failure", "EACCES" end
+
     return stat(path, ...)
   end)
+
   local ok, err = pcall(hooks.post_case)
+
   rawset(vim.uv, "fs_stat", stat)
   hooks.post_once()
   vim.fn.delete(dir, "rf")
@@ -98,15 +113,18 @@ T["cleanup removes files and directories and ignores missing paths"] = function(
   local file = vim.fs.joinpath(dir, "task.txt")
   local nested = vim.fs.joinpath(dir, "nested")
   local missing = vim.fs.joinpath(dir, "missing")
+
   vim.fn.mkdir(nested, "p")
   vim.fn.writefile({ "task" }, file)
   child.start()
   local ok, err = pcall(utils.cleanup_files, child, file, nested, missing)
   local exists = { file = vim.uv.fs_stat(file) ~= nil, nested = vim.uv.fs_stat(nested) ~= nil }
+
   child.stop()
   vim.fn.delete(dir, "rf")
 
   if not ok then error(err) end
+
   eq(exists, { file = false, nested = false })
 end
 

@@ -50,21 +50,25 @@ ghost_text.update = function()
   ---@param line string
   local function collect(i, line)
     if failure ~= nil then return end
+
     local parsed, err = parser.parse(line)
     if err ~= nil or parsed == nil then
       failure = err or "Could not parse task"
       return
     end
+
     local priority = parsed.priority
     if not priority then return end
 
     local text = cfg.mappings["(" .. priority .. ")"]
     if text then table.insert(marks, { row = i - 1, text = text }) end
   end
+
   vim.iter(lines):enumerate():each(collect)
   if failure ~= nil then return failure end
 
   vim.api.nvim_buf_clear_namespace(bufnr, cfg.namespace_id, 0, -1)
+
   vim.iter(marks):each(
     function(mark)
       vim.api.nvim_buf_set_extmark(bufnr, cfg.namespace_id, mark.row, 0, {
@@ -81,10 +85,13 @@ ghost_text.create_autocmds = function()
   local augroup = vim.api.nvim_create_augroup("TodoTxtGhostText", { clear = true })
 
   vim.api.nvim_create_autocmd({ "BufEnter", "TextChanged", "TextChangedI" }, {
+    desc = "Update todo.txt priority hints",
     group = augroup,
     pattern = "*.txt",
+
     callback = function()
       if vim.bo.filetype ~= "todotxt" then return end
+
       local err = ghost_text.update()
       if err ~= nil then vim.notify("Failed to update priority hints: " .. err, vim.log.levels.ERROR, { title = "todo.txt" }) end
     end,
@@ -110,7 +117,9 @@ ghost_text.disable = function()
 
   if cfg.namespace_id then
     local namespace = cfg.namespace_id
+
     assert(namespace)
+
     vim.iter(vim.api.nvim_list_bufs()):each(function(bufnr)
       if vim.api.nvim_buf_is_loaded(bufnr) then vim.api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1) end
     end)

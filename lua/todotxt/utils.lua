@@ -15,6 +15,7 @@ utils.floating = {}
 
 utils.DATE_FORMAT = "%Y-%m-%d"
 
+--- Track file changes for a buffer.
 ---@param buf integer
 ---@param path string
 local function track_file(buf, path)
@@ -22,19 +23,26 @@ local function track_file(buf, path)
     local stat = vim.uv.fs_stat(path)
     saved_files[buf] = stat and stat.mtime or false
   end
+
   local group = vim.api.nvim_create_augroup("TodoTxtFile" .. buf, { clear = true })
+
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufWritePost" }, {
+    desc = "Track task file modification time",
     group = group,
     buffer = buf,
+
     callback = function()
       local written = vim.uv.fs_stat(path)
       saved_files[buf] = written and written.mtime or false
     end,
   })
+
   vim.api.nvim_create_autocmd("BufWipeout", {
+    desc = "Clear task file modification time",
     group = group,
     buffer = buf,
     once = true,
+
     callback = function() saved_files[buf] = nil end,
   })
 end
@@ -47,28 +55,37 @@ function utils.check_file_conflict(buf, path)
   local previous = saved_files[buf]
   local stat, stat_err, code = vim.uv.fs_stat(path)
   if not stat and code ~= "ENOENT" then return tostring(stat_err or ("Could not inspect " .. path)) end
+
   if previous ~= nil then
     if previous == "conflict" then return "File changed outside Neovim: " .. path end
     if (not previous and stat) or (previous and (not stat or previous.sec ~= stat.mtime.sec or previous.nsec ~= stat.mtime.nsec)) then return "File changed outside Neovim: " .. path end
+
     return
   end
 
   local changed = false
   local group = vim.api.nvim_create_augroup("TodoTxtConflictCheck" .. buf, { clear = true })
+
   vim.api.nvim_create_autocmd("FileChangedShell", {
+    desc = "Detect external task file changes",
     group = group,
     buffer = buf,
+
     callback = function()
       changed = true
       vim.v.fcs_choice = ""
     end,
   })
+
   local autoread = vim.bo[buf].autoread
   vim.bo[buf].autoread = false
+
   local ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("checktime " .. buf) end)
+
   vim.bo[buf].autoread = autoread
   vim.api.nvim_del_augroup_by_id(group)
   if not ok then return tostring(err) end
+
   track_file(buf, path)
   if changed then
     saved_files[buf] = "conflict"
@@ -88,10 +105,14 @@ local function save_buffer(buf, path)
     vim.notify(err, vim.log.levels.ERROR, { title = "todo.txt" })
     return err
   end
+
   local stat = vim.uv.fs_stat(path)
   if stat and not vim.bo[buf].modified then return end
+
   local ok
+
   ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("silent write") end)
+
   if not ok then
     vim.notify("Failed to write " .. path .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
     return tostring(err)
@@ -114,6 +135,7 @@ end
 utils.extract_priority = function(line)
   local parsed, err = parser.parse(line)
   if err ~= nil or parsed == nil then return nil, err or "Could not parse task" end
+
   local priority = parsed.priority
   if priority then return { priority = "(" .. priority .. ")", rest = parsed.description } end
 
@@ -156,12 +178,15 @@ utils.write_file_atomic = function(file_path, lines)
   local destination = utils.abs_path(file_path)
   local stat, err, stat_code = vim.uv.fs_stat(destination)
   if err ~= nil and stat_code ~= "ENOENT" then return err end
+
   local fd, temporary = vim.uv.fs_mkstemp(vim.fs.joinpath(vim.fs.dirname(destination), ".todotxt-XXXXXX"))
   if not fd then return temporary or "could not create temporary file" end
+
   local function cleanup()
     local removed, cleanup_err = vim.uv.fs_unlink(temporary)
     if not removed then vim.lsp.log.warn("[todotxt] temporary file cleanup failed: " .. tostring(cleanup_err)) end
   end
+
   --- @type boolean|nil
   local permissions_ok = true
   local permissions_err = nil ---@type string|nil
@@ -189,6 +214,32 @@ utils.write_file_atomic = function(file_path, lines)
   end
 end
 
+--- Refresh a buffer after its file is written.
+---@param buf integer Buffer to refresh.
+---@param file_path string File that was written.
+---@return string|nil error
+local function refresh_persisted_buffer(buf, file_path)
+  local stat = vim.uv.fs_stat(file_path)
+  if not stat then return end
+
+  local previous = saved_files[buf]
+  vim.bo[buf].modified = false
+  local autoread = vim.bo[buf].autoread
+  vim.bo[buf].autoread = true
+
+  local checked, check_err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("checktime") end)
+
+  vim.bo[buf].autoread = autoread
+
+  if not checked then
+    saved_files[buf] = previous
+    vim.bo[buf].modified = true
+    return tostring(check_err)
+  end
+
+  saved_files[buf] = stat.mtime
+end
+
 --- Update every loaded buffer for a file, except `exclude_buf`
 --- @param file_path string File whose buffers are updated.
 --- @param lines string[] Replacement lines.
@@ -200,7 +251,6 @@ utils.update_buffer_if_open = function(file_path, lines, exclude_buf, persisted)
   local failure = nil ---@type string|nil
   local seen = {} ---@type table<integer, boolean>
 
-  --- Update a loaded buffer for the target file.
   --- @param buf integer Buffer handle to check.
   ---@private
   local function sync(buf)
@@ -208,6 +258,7 @@ utils.update_buffer_if_open = function(file_path, lines, exclude_buf, persisted)
     if buf == exclude_buf or seen[buf] or not vim.api.nvim_buf_is_valid(buf) then return end
     if not vim.api.nvim_buf_is_loaded(buf) then return end
     if utils.abs_path(vim.api.nvim_buf_get_name(buf)) ~= target then return end
+
     seen[buf] = true
 
     local ok, err = pcall(utils.set_lines, buf, lines)
@@ -215,24 +266,8 @@ utils.update_buffer_if_open = function(file_path, lines, exclude_buf, persisted)
       failure = tostring(err)
       return
     end
-    if persisted and saved_files[buf] ~= nil then
-      local stat = vim.uv.fs_stat(file_path)
-      if stat then
-        local previous = saved_files[buf]
-        vim.bo[buf].modified = false
-        local autoread = vim.bo[buf].autoread
-        vim.bo[buf].autoread = true
-        local checked, check_err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("checktime") end)
-        vim.bo[buf].autoread = autoread
-        if not checked then
-          saved_files[buf] = previous
-          vim.bo[buf].modified = true
-          failure = tostring(check_err)
-          return
-        end
-        saved_files[buf] = stat.mtime
-      end
-    end
+
+    if persisted and saved_files[buf] ~= nil then failure = refresh_persisted_buffer(buf, file_path) end
   end
 
   sync(vim.api.nvim_get_current_buf())
@@ -242,9 +277,9 @@ utils.update_buffer_if_open = function(file_path, lines, exclude_buf, persisted)
 
   vim.iter(state):each(function(_, state_info)
     if type(state_info) ~= "table" then return end
-
     sync(state_info.buf)
   end)
+
   return failure
 end
 
@@ -255,6 +290,7 @@ utils.sort_table = function(sorter)
   local lines = utils.get_lines()
   local ok, err = pcall(table.sort, lines, sorter)
   if not ok then return tostring(err) end
+
   ok, err = pcall(utils.set_lines, 0, lines)
   if not ok then return tostring(err) end
 end
@@ -360,6 +396,7 @@ utils.floating.open = function(file_path, file, title)
       vim.cmd("quit")
     end, { buffer = state[file].buf, desc = "Close floating window" })
   end)
+
   if not ok then return tostring(open_err) end
 end
 
@@ -409,6 +446,7 @@ utils.get_line = function(buf, row) return utils.get_lines(buf, row, row + 1)[1]
 --- @return string|nil error Read error, or nil on success.
 utils.get_file_source = function(file_path)
   local target = utils.abs_path(file_path)
+
   local buf = vim.iter(vim.api.nvim_list_bufs()):find(function(candidate) return vim.api.nvim_buf_is_loaded(candidate) and utils.abs_path(vim.api.nvim_buf_get_name(candidate)) == target end)
 
   if buf then
@@ -452,6 +490,7 @@ utils.highlight_input = function(text)
     vim.lsp.log.warn("[todotxt] input highlight failed: " .. (err or "Could not collect task captures"))
     return highlights
   end
+
   ---@param cap TodoCapture
   local function highlight(cap)
     local group = map[cap.name]
@@ -461,6 +500,7 @@ utils.highlight_input = function(text)
       "@" .. group,
     }) end
   end
+
   vim.iter(captures):each(highlight)
 
   return highlights

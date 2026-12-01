@@ -55,6 +55,7 @@ local function resolve_tag(buf, position)
 
   local parsed, err = parser.parse(line)
   if err ~= nil or parsed == nil then return nil, err or "Could not parse task" end
+
   return utils.get_tag_under_cursor(line, parsed, position.character)
 end
 
@@ -72,10 +73,13 @@ end
 lsp.start = function(buf)
   return vim.lsp.start({
     name = "todotxt",
+
     cmd = function(dispatchers)
       local closing = false
+
       return {
         request = function(method, params, callback) return utils.dispatch(lsp.handlers, method, params, callback) end,
+
         notify = function(method, params)
           if method == Methods.exit then
             closing = true
@@ -85,7 +89,9 @@ lsp.start = function(buf)
 
           return utils.dispatch(lsp.handlers, method, params)
         end,
+
         is_closing = function() return closing end,
+
         terminate = function() closing = true end,
       }
     end,
@@ -103,6 +109,7 @@ lsp.handlers[Methods.initialize] = function(_, callback)
       completionProvider = { triggerCharacters = { "(", "+", "@" } },
       documentFormattingProvider = true,
       codeActionProvider = true,
+
       executeCommandProvider = {
         commands = (function()
           local names = vim.iter(commands):map(function(c) return c.name end):totable()
@@ -112,10 +119,12 @@ lsp.handlers[Methods.initialize] = function(_, callback)
           return names
         end)(),
       },
+
       referencesProvider = true,
       renameProvider = { prepareProvider = true },
       textDocumentSync = 1,
     },
+
     serverInfo = {
       name = "todotxt",
       version = "1.0.0",
@@ -132,6 +141,7 @@ lsp.handlers[Methods.textDocument_completion] = function(params, callback)
   local pos = params.position
   local data, err = utils.gather(requested_buffer(params))
   if err ~= nil or data == nil then return callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = err or "Could not gather tasks" }, nil) end
+
   data.ring = config.ring
   callback(nil, { items = utils.build_items(data, trigger, pos), isIncomplete = true })
 end
@@ -154,13 +164,16 @@ lsp.handlers[Methods.textDocument_formatting] = function(params, callback)
       failure = err or "Could not parse task"
       return
     end
+
     local fields = vim.deepcopy(parsed)
     fields.description = utils.get_description(parsed.description)
     local prefix = parser.build(fields)
     local parts = prefix ~= "" and { prefix } or {}
 
     vim.iter(parsed.kv_pairs or {}):each(function(pair) table.insert(parts, pair[1] .. ":" .. pair[2]) end)
+
     vim.iter(parsed.contexts):each(function(ctx) table.insert(parts, "@" .. ctx) end)
+
     vim.iter(parsed.projects):each(function(prj) table.insert(parts, "+" .. prj) end)
 
     local formatted = table.concat(parts, " ")
@@ -172,9 +185,11 @@ lsp.handlers[Methods.textDocument_formatting] = function(params, callback)
       range = { start = { line = i - 1, character = 0 }, ["end"] = { line = i - 1, character = #line } },
     })
   end
+
   vim.iter(get_lines(requested_buffer(params))):enumerate():each(format_line)
 
   if failure ~= nil then return callback({ code = vim.lsp.protocol.ErrorCodes.InternalError, message = failure }, nil) end
+
   callback(nil, edits)
 end
 
@@ -196,6 +211,7 @@ lsp.handlers[Methods.textDocument_codeAction] = function(params, callback)
       },
     }
   end
+
   local metacommands = vim.iter(vim.tbl_keys(config.metadata)):map(metadata_action):totable()
 
   ---@param cmd {name: string, title: string, method: string}
@@ -210,6 +226,7 @@ lsp.handlers[Methods.textDocument_codeAction] = function(params, callback)
       },
     }
   end
+
   local actions = vim.iter(commands):map(action):totable()
 
   vim.list_extend(actions, metacommands)
@@ -235,7 +252,9 @@ lsp.handlers[Methods.workspace_executeCommand] = function(params, callback)
     sort_tasks_by_due_date = todotxt.sort_tasks_by_due_date,
     move_done_tasks = todotxt.move_done_tasks,
   }
+
   local command = vim.iter(commands):find(function(cmd) return cmd.name == params.command end)
+
   local fn = command and methods[command.method]
 
   if not fn then
@@ -249,18 +268,21 @@ lsp.handlers[Methods.workspace_executeCommand] = function(params, callback)
   if arguments ~= nil and (type(arguments) ~= "table" or not vim.islist(arguments)) then
     return callback({ code = vim.lsp.protocol.ErrorCodes.InvalidParams, message = "Invalid command arguments" }, nil)
   end
+
   local argument = arguments and arguments[1]
   if argument == nil then argument = {} end
   if type(argument) ~= "table" then return callback({ code = vim.lsp.protocol.ErrorCodes.InvalidParams, message = "Invalid command arguments" }, nil) end
 
   local uri, line = rawget(argument, "uri"), rawget(argument, "line")
   if uri ~= nil and type(uri) ~= "string" then return callback({ code = vim.lsp.protocol.ErrorCodes.InvalidParams, message = "Invalid document URI" }, nil) end
+
   if line ~= nil and (type(line) ~= "number" or line < 0 or line > 9007199254740991 or line % 1 ~= 0) then
     return callback({ code = vim.lsp.protocol.ErrorCodes.InvalidParams, message = "Invalid task line" }, nil)
   end
 
   local buf = uri and uri ~= "" and vim.uri_to_bufnr(uri) or vim.api.nvim_get_current_buf()
   local row = line and math.floor(line) or nil
+
   local ok, err = pcall(vim.api.nvim_buf_call, buf, function() return fn(row) end)
 
   if not ok or err ~= nil then return callback({ code = 2, message = tostring(err) }, {}) end
@@ -282,6 +304,7 @@ lsp.handlers[Methods.textDocument_references] = function(params, callback)
   local bufname = vim.uri_from_bufnr(buf)
 
   local locations = {}
+
   vim.iter(get_lines(buf)):enumerate():each(function(i, l) vim.list_extend(locations, utils.make_locations(bufname, i, l, tag.prefix, tag.name)) end)
 
   callback(nil, locations)
@@ -321,6 +344,7 @@ lsp.handlers[Methods.textDocument_rename] = function(params, callback)
   if not new_name:match("^[^%s]+$") then return callback({ code = 1, message = "Invalid name: cannot contain spaces" }, {}) end
 
   local edits = {}
+
   vim.iter(get_lines(buf)):enumerate():each(function(i, l) vim.list_extend(edits, utils.make_text_edits(i, l, tag.prefix, tag.name, new_name)) end)
 
   local bufname = vim.uri_from_bufnr(buf)
