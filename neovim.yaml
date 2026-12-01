@@ -1,0 +1,13 @@
+base: lua51
+lua_versions:
+  - luajit
+globals:
+  assert:
+    args:
+      - type: any
+      - type: "..."
+        required: false
+  vim:
+    any: true
+  M:
+    any: true

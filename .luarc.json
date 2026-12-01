@@ -1,0 +1,42 @@
+{
+  "runtime.version": "LuaJIT",
+  "runtime": {
+    "path": [
+      "lua/?.lua",
+      "lua/?/init.lua",
+      "?.lua",
+      "?/init.lua"
+    ]
+  },
+  "diagnostics.globals": [
+    "vim",
+    "MiniTest",
+    "M"
+  ],
+  "workspace.library": [
+    "${env:NVIM_RUNTIME}",
+    "${env:MINI_NVIM}"
+  ],
+  "workspace.checkThirdParty": false,
+  "workspace.useGitIgnore": false,
+  "workspace.ignoreDir": [
+    ".git",
+    ".devenv"
+  ],
+  "diagnostics.groupFileStatus": {
+    "strong": "Any",
+    "type-check": "Any"
+  },
+  "diagnostics.neededFileStatus": {
+    "no-unknown": "Any!"
+  },
+  "diagnostics.groupSeverity": {
+    "strong": "Error",
+    "type-check": "Error"
+  },
+  "type.weakNilCheck": false,
+  "type.weakUnionCheck": false,
+  "type.inferParamType": false,
+  "type.checkTableShape": true,
+  "type.castNumberToInteger": false
+}

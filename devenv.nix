@@ -4,6 +4,15 @@ let
   grammars = pkgs.tree-sitter.withPlugins (p: [ p.tree-sitter-todotxt ]);
 in
 {
+  env = {
+    MINI_NVIM = "${pkgs.vimPlugins.mini-nvim}";
+    NVIM_RUNTIME = "${pkgs.neovim-unwrapped}/share/nvim/runtime";
+    LLS_CHECK_LEVEL = "Hint";
+    LLS_LOG_PATH = "~/.cache/todotxt.nvim/luals/log";
+    LLS_META_PATH = "~/.cache/todotxt.nvim/luals/meta";
+    TODOTXT_GRAMMARS = grammars;
+  };
+
   languages.lua = {
     enable = true;
     package = pkgs.luajit;
@@ -11,24 +20,23 @@ in
   };
 
   packages = with pkgs; [
-    commitizen
-    git
     neovim
     nushell
-    nufmt
-    nu-lint
-    stylua
   ];
-
-  env = {
-    MINI_NVIM = "${pkgs.vimPlugins.mini-nvim}";
-    TODOTXT_GRAMMARS = grammars;
-  };
 
   enterTest = "nu scripts/test.nu";
 
   git-hooks.hooks = {
     stylua.enable = true;
+    selene.enable = true;
+    luals = {
+      enable = true;
+      name = "luals";
+      entry = "${pkgs.lua-language-server}/bin/lua-language-server --check=.";
+      language = "system";
+      always_run = true;
+      pass_filenames = false;
+    };
     nufmt.enable = true;
     nu-lint.enable = true;
     commitizen = {
@@ -41,7 +49,7 @@ in
     docs = {
       enable = true;
       name = "docs";
-      entry = "${pkgs.coreutils}/bin/env MINI_NVIM=${pkgs.vimPlugins.mini-nvim} TODOTXT_GRAMMARS=${grammars} ${pkgs.neovim}/bin/nvim --headless --noplugin -u ./scripts/init.lua -c 'lua MiniDoc.generate(nil, \"doc/todotxt.txt\")' -c 'qa!'";
+      entry = "${pkgs.neovim}/bin/nvim --headless --noplugin -u ./scripts/init.lua -c 'lua MiniDoc.generate({ \"lua/todotxt/init.lua\" }, \"doc/todotxt.txt\")' -c 'qa!'";
       files = "^lua/";
       pass_filenames = false;
       language = "system";
