@@ -1,3 +1,9 @@
+## v1.0.1 (2026-12-01)
+### Fixes
+- preserve task data and parser fields ([ee1a344](https://github.com/phrmendes/todotxt.nvim/commit/ee1a34417bbbd17565784d9490b950b0fc568104))
+### Refactoring
+- clarify task workflows and public help ([3d8552e](https://github.com/phrmendes/todotxt.nvim/commit/3d8552eafa23376e14a98c3ff157e9d4e705cafc))
+
 ## v1.0.0 (2026-11-25)
 ### Features
 - prepare v1.0.0 release ([50c1b7a](https://github.com/phrmendes/todotxt.nvim/commit/50c1b7a66a93d4f6e339a25e9e64f03ed6d9a176))
