@@ -23,7 +23,8 @@ Setup returns an error on failure.
 All options are optional:
 - `todotxt`: todo file. The default is `~/Documents/todo.txt`.
 - `donetxt`: completed task file. The default is `~/Documents/done.txt`.
-- `max_priority`: last letter in the priority cycle. The default is `C`.
+- `max_priority`: one letter from `A` to `Z`, without case sensitivity.
+  The default is `C`.
 - `parser`: `regex` or `ts`. The default is `regex`.
 - `lsp`: start the in-process server for `todotxt` buffers. Default: true.
 - `metadata`: map keys to `{ sort = 'asc' }`, `{ sort = 'desc' }`,
@@ -33,7 +34,7 @@ All options are optional:
 Requirements ~
 *todotxt-requirements*
 
-Use Neovim 0.12 or newer. The default regex parser needs no
+Use Neovim 0.13 or newer. The default regex parser needs no
 Tree-sitter parser. Install the `todotxt` parser for `parser = 'ts'`,
 Tree-sitter highlighting, and task capture input highlights.
 
@@ -50,7 +51,9 @@ The plugin sets no global keymaps. The commands also have Lua functions:
 |todotxt.capture()|. Use |todotxt.move_done_tasks()| to move completed
 tasks to the done file. Floating windows check for external file changes
 before writing and do not force writes to read-only files. Archiving checks
-both loaded files for external changes before writing.
+both loaded files for external changes before writing. Opening a float
+replaces the buffer-local `q` mapping. It saves and closes the current
+window. The mapping also applies in other windows that show that buffer.
 
 Priority and metadata ~
 *todotxt-tasks*

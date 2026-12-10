@@ -5,6 +5,16 @@ local Kind = vim.lsp.protocol.CompletionItemKind
 
 local child, T = utils.new_child_set()
 
+--- Return the label of a completion item.
+---@param item {label: string}
+---@return string
+local function label(item) return item.label end
+
+--- Return the title of a code action.
+---@param action {title: string}
+---@return string
+local function title(action) return action.title end
+
 local parser_errors = test.new_set() ---@type table<string, fun()>
 T["parser_errors"] = parser_errors
 
@@ -23,12 +33,14 @@ vim
       params = { textDocument = { uri = "" }, position = { line = 0, character = 10 }, newName = "other" },
     },
   })
-  :each(function(case)
-    parser_errors[case.name .. " returns an error without editing the task"] = function()
-      utils.setup_lsp_test(child, { "(A) Task +project" })
-      ---@type {calls: integer, message: string, line: string}
-      local result = child.lua(
-        [[
+  :each(
+    ---@param case {name: string, method: string, params: table}
+    function(case)
+      parser_errors[case.name .. " returns an error without editing the task"] = function()
+        utils.setup_lsp_test(child, { "(A) Task +project" })
+        ---@type {calls: integer, message: string, line: string}
+        local result = child.lua(
+          [[
           local method, params = ...
 
           require("todotxt.parser").use("ts")
@@ -45,14 +57,15 @@ vim
           vim.treesitter.query.get = get
           return { calls = calls, message = response and response.message or "", line = vim.api.nvim_get_current_line() }
         ]],
-        { case.method, case.params }
-      )
+          { case.method, case.params }
+        )
 
-      eq(result.calls, 1)
-      eq(result.message:find("failed to load queries/todotxt/parser.scm", 1, true) ~= nil, true)
-      eq(result.line, "(A) Task +project")
+        eq(result.calls, 1)
+        eq(result.message:find("failed to load queries/todotxt/parser.scm", 1, true) ~= nil, true)
+        eq(result.line, "(A) Task +project")
+      end
     end
-  end)
+  )
 
 T["completion"] = test.new_set()
 
@@ -113,7 +126,7 @@ T["completion"]["uses tags from the requested buffer"] = function()
 
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Target +project" })
-    return vim.uri_from_bufnr(buf)
+    return vim.uri.from_buf(buf)
   ]])
 
   utils.call_lsp_handler(child, "textDocument/completion", {
@@ -124,7 +137,7 @@ T["completion"]["uses tags from the requested buffer"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(item) return item.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "+project"), true)
   eq(vim.list_contains(labels, "+wrong"), false)
@@ -140,20 +153,26 @@ T["completion"]["shows all priorities for current ring"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
   eq(vim.list_contains(labels, "(B)"), true)
   eq(vim.list_contains(labels, "(C)"), true)
 
-  local priority_items = vim.iter(items):filter(function(i) return i.label:match("^%(%a%)$") end):totable()
+  ---@param item {label: string}
+  ---@return boolean
+  local function is_priority(item) return item.label:match("^%(%a%)$") ~= nil end
+  local priority_items = vim.iter(items):filter(is_priority):totable()
 
   eq(#priority_items > 0, true)
 
-  vim.iter(priority_items):each(function(i)
-    eq(Kind.Keyword, i.kind)
-    eq(" Priority", i.labelDetails.detail)
-  end)
+  vim.iter(priority_items):each(
+    ---@param i {label: string, kind: integer, labelDetails: {detail: string}}
+    function(i)
+      eq(Kind.Keyword, i.kind)
+      eq(" Priority", i.labelDetails.detail)
+    end
+  )
 end
 
 T["completion"]["shows all projects from buffer"] = function()
@@ -166,7 +185,7 @@ T["completion"]["shows all projects from buffer"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "+myproject"), true)
   eq(vim.list_contains(labels, "+otherproj"), true)
@@ -182,7 +201,7 @@ T["completion"]["shows all contexts from buffer"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "@home"), true)
   eq(vim.list_contains(labels, "@work"), true)
@@ -198,7 +217,7 @@ T["completion"]["shows dotted projects and contexts"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "+home.kitchen"), true)
   eq(vim.list_contains(labels, "@when_grandpa_is_home"), true)
@@ -214,7 +233,7 @@ T["completion"]["shows all key: prefixes from buffer"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "due:"), true)
   eq(vim.list_contains(labels, "effort:"), true)
@@ -231,7 +250,7 @@ T["completion"]["@ trigger restricts to contexts only"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "@home"), true)
   eq(vim.list_contains(labels, "+myproject"), false)
@@ -249,7 +268,7 @@ T["completion"]["+ trigger restricts to projects only"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "+myproject"), true)
   eq(vim.list_contains(labels, "@home"), false)
@@ -267,7 +286,7 @@ T["completion"]["( trigger restricts to priorities only"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
   eq(vim.list_contains(labels, "@home"), false)
@@ -284,7 +303,10 @@ T["completion"]["deduplicates repeated tags"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local count = vim.iter(items):filter(function(i) return i.label == "+proj" end):totable()
+  ---@param item {label: string}
+  ---@return boolean
+  local function is_project(item) return item.label == "+proj" end
+  local count = vim.iter(items):filter(is_project):totable()
 
   eq(1, #count)
 end
@@ -299,7 +321,7 @@ T["completion"]["returns priorities even for empty buffer"] = function()
   ---@type {label: string, kind: integer, labelDetails: {detail: string}}[]
   local items = child.lua_get("_G.lsp_result.items")
 
-  local labels = vim.iter(items):map(function(i) return i.label end):totable()
+  local labels = vim.iter(items):map(label):totable()
 
   eq(vim.list_contains(labels, "(A)"), true)
   eq(vim.list_contains(labels, "(B)"), true)
@@ -345,20 +367,26 @@ T["formatting"]["preserves embedded tokens and is idempotent for both parsers"] 
   local line = "Task rec:+1w alice@example.com https://example.com/a+b due:2025-01-01 due:2025-02-01 +work @desk"
   local expected = "Task alice@example.com https://example.com/a+b rec:+1w due:2025-01-01 due:2025-02-01 @desk +work"
 
-  vim.iter(format_with_both_parsers(line)):each(function(result)
-    eq(result.formatted, expected)
-    eq(result.repeated_edits, 0)
-  end)
+  vim.iter(format_with_both_parsers(line)):each(
+    ---@param result {backend: string, formatted: string, repeated_edits: integer}
+    function(result)
+      eq(result.formatted, expected)
+      eq(result.repeated_edits, 0)
+    end
+  )
 end
 
 T["formatting"]["preserves description dates with both parsers"] = function()
   local line = "2025-01-01 2025-02-02 Review +work @desk"
   local expected = "2025-01-01 2025-02-02 Review @desk +work"
 
-  vim.iter(format_with_both_parsers(line)):each(function(result)
-    eq(result.formatted, expected)
-    eq(result.repeated_edits, 0)
-  end)
+  vim.iter(format_with_both_parsers(line)):each(
+    ---@param result {backend: string, formatted: string, repeated_edits: integer}
+    function(result)
+      eq(result.formatted, expected)
+      eq(result.repeated_edits, 0)
+    end
+  )
 end
 
 T["formatting"]["uses the requested buffer when another buffer is current"] = function()
@@ -369,7 +397,7 @@ T["formatting"]["uses the requested buffer when another buffer is current"] = fu
 
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Target +project @context" })
-    return vim.uri_from_bufnr(buf)
+    return vim.uri.from_buf(buf)
   ]])
 
   utils.call_lsp_handler(child, "textDocument/formatting", { textDocument = { uri = uri } })
@@ -512,7 +540,7 @@ T["code_action"]["executes the action in the requested buffer"] = function()
     local action
 
     lsp.handlers[methods.textDocument_codeAction]({
-      textDocument = { uri = vim.uri_from_bufnr(buf) },
+      textDocument = { uri = vim.uri.from_buf(buf) },
       range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
     }, function(_, actions) action = actions[1].command end)
 
@@ -535,7 +563,7 @@ T["code_action"]["returns all expected action commands"] = function()
   ---@type {title: string, command: {command: string}}[]
   local actions = child.lua_get("_G.lsp_result")
 
-  local titles = vim.iter(actions):map(function(a) return a.title end):totable()
+  local titles = vim.iter(actions):map(title):totable()
 
   eq(vim.list_contains(titles, "Toggle done"), true)
   eq(vim.list_contains(titles, "Cycle priority"), true)
@@ -611,7 +639,7 @@ T["code_action"]["includes metadata sort commands when configured"] = function()
   ---@type {title: string, command: {command: string}}[]
   local actions = child.lua_get("_G.lsp_result")
 
-  local titles = vim.iter(actions):map(function(a) return a.title end):totable()
+  local titles = vim.iter(actions):map(title):totable()
 
   eq(vim.list_contains(titles, "Sort by tag"), true)
 end
@@ -717,7 +745,7 @@ T["references"]["uses the requested non-current buffer"] = function()
 
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Café +project", "Other +project" })
-    return vim.uri_from_bufnr(buf)
+    return vim.uri.from_buf(buf)
   ]])
 
   utils.call_lsp_handler(child, "textDocument/references", {
@@ -901,7 +929,7 @@ T["rename"]["uses UTF-8 positions in a non-current buffer"] = function()
 
     vim.api.nvim_buf_set_name(buf, vim.fn.tempname() .. ".txt")
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Café +proj", "Another +proj" })
-    return vim.uri_from_bufnr(buf)
+    return vim.uri.from_buf(buf)
   ]])
 
   utils.call_lsp_handler(child, "textDocument/rename", {
@@ -1096,12 +1124,15 @@ T["execute_command"]["rejects malformed arguments without editing tasks"] = func
     end):totable()
   ]])
 
-  vim.iter(result):each(function(case)
-    eq(case.ok, true)
-    eq(case.calls, 1)
-    eq(case.code, vim.lsp.protocol.ErrorCodes.InvalidParams)
-    eq(case.line, "Keep task")
-  end)
+  vim.iter(result):each(
+    ---@param case {ok: boolean, calls: integer, code: integer|nil, line: string}
+    function(case)
+      eq(case.ok, true)
+      eq(case.calls, 1)
+      eq(case.code, vim.lsp.protocol.ErrorCodes.InvalidParams)
+      eq(case.line, "Keep task")
+    end
+  )
 end
 
 T["execute_command"]["each fixed action invokes its matching operation"] = function()
@@ -1118,7 +1149,7 @@ T["execute_command"]["each fixed action invokes its matching operation"] = funct
     local actions
 
     lsp.handlers["textDocument/codeAction"]({
-      textDocument = { uri = vim.uri_from_bufnr(0) },
+      textDocument = { uri = vim.uri.from_buf(0) },
       range = { start = { line = 0 } },
     }, function(_, value) actions = value end)
 

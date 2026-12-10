@@ -12,13 +12,18 @@ Priority.__index = Priority
 --- @param max_priority string|nil Last priority letter (default "C")
 --- @return Priority ring Priority ring.
 function Priority.new(max_priority)
+  if max_priority ~= nil and (type(max_priority) ~= "string" or not max_priority:match("^[A-Za-z]$")) then error("max_priority must be a single letter from A to Z", 0) end
+
   local last = string.byte((max_priority or "C"):upper())
   local range = vim.iter(vim.fn.range(string.byte("A"), last)):map(string.char):totable() ---@type string[]
   local next_map = {} ---@type table<string, string>
 
-  vim.iter(range):enumerate():each(function(i, v)
-    if i < #range then next_map[v] = range[i + 1] end
-  end)
+  ---@param i integer
+  ---@param value string
+  local function connect(i, value)
+    if i < #range then next_map[value] = range[i + 1] end
+  end
+  vim.iter(range):enumerate():each(connect)
 
   return setmetatable({
     range = range,

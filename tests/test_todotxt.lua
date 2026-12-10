@@ -22,6 +22,31 @@ T["priority cycle preserves date-like description text"] = function()
   eq(results, { "(A) 2025-01-01 2025-02-02 Review launch", "(A) 2025-01-01 2025-02-02 Review launch" })
 end
 
+T["toggle_todotxt"]["maps q in a reused buffer across both windows"] = function()
+  ---@type {original: string, floating: string, after: string, closed: boolean, disk: string[]}
+  local result = child.lua([[
+    local root = vim.env.TODOTXT_TEST_DIR
+    local todo = vim.fs.joinpath(root, "reused-todo.txt")
+    local done = vim.fs.joinpath(root, "reused-done.txt")
+    vim.fn.writefile({ "Original" }, todo)
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.cmd.edit(todo)
+    local buf, original = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    vim.keymap.set("n", "q", function() end, { buffer = buf, desc = "Existing q" })
+    assert(not M.toggle_todotxt())
+    local floating = vim.api.nvim_get_current_win()
+    local float_mapping = vim.fn.maparg("q", "n", false, true)
+    local original_mapping = vim.api.nvim_win_call(original, function() return vim.fn.maparg("q", "n", false, true) end)
+    if float_mapping.desc == "Close floating window" then
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Saved" })
+      float_mapping.callback()
+    end
+    local after = vim.api.nvim_win_call(original, function() return vim.fn.maparg("q", "n", false, true).desc end)
+    return { original = original_mapping.desc, floating = float_mapping.desc, after = after, closed = not vim.api.nvim_win_is_valid(floating), disk = vim.fn.readfile(todo) }
+  ]])
+  eq(result, { original = "Close floating window", floating = "Close floating window", after = "Close floating window", closed = true, disk = { "Saved" } })
+end
+
 T["toggle_todotxt"]["returns and reports floating window errors"] = function()
   ---@type {ok: boolean, err: string|userdata, messages: string[]}
   local result = child.lua([[
@@ -414,12 +439,15 @@ T["toggle_todo_state()"]["toggles completion state on task lines"] = function()
 
   local bufnr, win = utils.toggle_todotxt(child)
 
-  vim.iter(cases):each(function(case)
-    utils.toggle_line_todo_state(child, win, case.line)
-    local buffer = utils.get_buffer_content(child, bufnr)
+  vim.iter(cases):each(
+    ---@param case {line: integer, expected: fun(lines: string[])}
+    function(case)
+      utils.toggle_line_todo_state(child, win, case.line)
+      local buffer = utils.get_buffer_content(child, bufnr)
 
-    case.expected(buffer)
-  end)
+      case.expected(buffer)
+    end
+  )
 end
 
 T["toggle_todo_state()"]["preserves metadata through tree-sitter task operations"] = function()
@@ -651,9 +679,27 @@ local sort_inputs = {
   },
 }
 
-vim.iter(sort_inputs):each(function(case)
-  sort_cases[case.name] = function() utils.test_sort_function(child, case.method, case.shuffled, case.expected) end
-end)
+vim.iter(sort_inputs):each(
+  ---@param case {name: string, method: string, shuffled: string[], expected: string[]}
+  function(case)
+    sort_cases[case.name] = function() utils.test_sort_function(child, case.method, case.shuffled, case.expected) end
+  end
+)
+
+T["sort_tasks_by_priority()"]["places Z priority before unprioritized tasks"] = function()
+  ---@type {default: string[], priority: string[]}
+  local result = child.lua([[
+    local lines = { "!Unprioritized", "(Z) Late", "(A) First" }
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    assert(not M.sort_tasks())
+    local default = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    assert(not M.sort_tasks_by_priority())
+    return { default = default, priority = vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+  ]])
+  eq(result.default, { "(A) First", "(Z) Late", "!Unprioritized" })
+  eq(result.priority, { "(A) First", "(Z) Late", "!Unprioritized" })
+end
 
 T["sort_tasks_by_due_date()"] = new_set()
 
@@ -701,7 +747,10 @@ T["cycle_priority()"]["cycles through all priority levels"] = function()
     { initial = "Test priority cycling", expected = "(A) Test priority cycling" },
   }
 
-  vim.iter(priority_cycles):each(function(cycle) utils.test_priority_cycle(child, cycle.initial, cycle.expected) end)
+  vim.iter(priority_cycles):each(
+    ---@param cycle {initial: string, expected: string}
+    function(cycle) utils.test_priority_cycle(child, cycle.initial, cycle.expected) end
+  )
 end
 
 T["cycle_priority()"]["handles edge cases and special scenarios"] = function()
@@ -725,7 +774,10 @@ T["cycle_priority()"]["handles edge cases and special scenarios"] = function()
     },
   }
 
-  vim.iter(scenarios):each(function(scenario) utils.test_priority_cycle(child, scenario.initial, scenario.expected) end)
+  vim.iter(scenarios):each(
+    ---@param scenario {initial: string, expected: string}
+    function(scenario) utils.test_priority_cycle(child, scenario.initial, scenario.expected) end
+  )
 end
 
 T["capture()"] = new_set()
@@ -778,20 +830,23 @@ T["capture()"]["handles various input scenarios"] = function()
     },
   }
 
-  vim.iter(scenarios):each(function(scenario)
-    utils.mock.input(child, scenario.input)
-    child.lua("M.capture()")
+  vim.iter(scenarios):each(
+    ---@param scenario {input: string, expected: string, should_add: boolean}
+    function(scenario)
+      utils.mock.input(child, scenario.input)
+      child.lua("M.capture()")
 
-    local new_lines = utils.get_buffer_content(child, bufnr)
+      local new_lines = utils.get_buffer_content(child, bufnr)
 
-    if scenario.should_add then
-      added_count = added_count + 1
-      eq(#new_lines, line_count + added_count)
-      eq(new_lines[#new_lines], scenario.expected)
-    else
-      eq(#new_lines, line_count + added_count)
+      if scenario.should_add then
+        added_count = added_count + 1
+        eq(#new_lines, line_count + added_count)
+        eq(new_lines[#new_lines], scenario.expected)
+      else
+        eq(#new_lines, line_count + added_count)
+      end
     end
-  end)
+  )
 end
 
 T["move_done_tasks()"] = new_set()
@@ -805,7 +860,10 @@ T["move_done_tasks()"]["moves completed tasks to done.txt"] = function()
 
   local checked_lines = utils.count_completed_tasks(todo_lines_before)
 
-  local checked_line = vim.iter(todo_lines_before):find(function(line) return line:match("^x") end)
+  ---@param line string
+  ---@return boolean
+  local function is_completed(line) return line:match("^x") ~= nil end
+  local checked_line = vim.iter(todo_lines_before):find(is_completed)
 
   child.lua("M.move_done_tasks()")
 
@@ -877,15 +935,17 @@ local archive_conflict_inputs = {
   },
 }
 
-vim.iter(archive_conflict_inputs):each(function(case)
-  archive_conflict_cases[case.name] = function()
-    local todo_path, done_path = utils.create_temp_file_paths(child)
+vim.iter(archive_conflict_inputs):each(
+  ---@param case {name: string, target: string, window: string, todo: string[], done: string[], buffer: string[]}
+  function(case)
+    archive_conflict_cases[case.name] = function()
+      local todo_path, done_path = utils.create_temp_file_paths(child)
 
-    utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
-    child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
-    ---@type {error: string|userdata, todo: string[], done: string[], lines: string[]}
-    local result = child.lua(
-      [[
+      utils.create_test_todo_file(child, todo_path, { "Keep", "x 2025-01-02 Finished" })
+      child.lua([[vim.fn.writefile({ "Old" }, ...)]], { done_path })
+      ---@type {error: string|userdata, todo: string[], done: string[], lines: string[]}
+      local result = child.lua(
+        [[
         local todo, done, target, window = ...
 
         assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
@@ -917,16 +977,17 @@ vim.iter(archive_conflict_inputs):each(function(case)
           lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
         }
       ]],
-      { todo_path, done_path, case.target, case.window }
-    )
-    local err = result.error
+        { todo_path, done_path, case.target, case.window }
+      )
+      local err = result.error
 
-    assert(type(err) == "string" and err:find("changed", 1, true))
-    eq(result.todo, case.todo)
-    eq(result.done, case.done)
-    eq(result.lines, case.buffer)
+      assert(type(err) == "string" and err:find("changed", 1, true))
+      eq(result.todo, case.todo)
+      eq(result.done, case.done)
+      eq(result.lines, case.buffer)
+    end
   end
-end)
+)
 
 T["archive_conflicts"]["unmodified ordinary buffer does not autoreload external changes"] = function()
   local todo_path, done_path = utils.create_temp_file_paths(child)
@@ -1558,6 +1619,24 @@ T["move_done_tasks()"]["keeps the todo buffer when its write fails"] = function(
   eq(child.lua_get(string.format("vim.fn.readfile(%q)", done_path)), { "x 2025-01-02 Finished" })
 end
 
+T["move_done_tasks()"]["restores fixendofline when writing the todo buffer fails"] = function()
+  local buf = utils.setup_temp_files(child, { "Keep", "x 2025-01-02 Finished" }, "todo.txt", "done.txt")
+  ---@type {error: string|userdata, fixendofline: boolean}
+  local result = child.lua(
+    [[
+    local buf = ...
+    vim.bo[buf].fixendofline = true
+    vim.bo[buf].readonly = true
+    vim.notify = function() end
+    local err = M.move_done_tasks()
+    return { error = err or vim.NIL, fixendofline = vim.bo[buf].fixendofline }
+  ]],
+    { buf }
+  )
+  eq(type(result.error), "string")
+  eq(result.fixendofline, true)
+end
+
 T["move_done_tasks()"]["preserves the write error when buffer restoration fails"] = function()
   local bufnr, todo_path = utils.setup_temp_files(child, { "Keep", "x 2025-01-02 Finished" }, "todo.txt", "done.txt")
   ---@type {ok: boolean, err: string|userdata, messages: string[], logs: string[], disk: string[]}
@@ -1658,6 +1737,232 @@ T["move_done_tasks()"]["preserves the destination after a partial write failure"
 end
 
 T["setup()"] = new_set()
+
+local identity_cases = new_set() ---@type table<string, fun()>
+T["task file identity"] = identity_cases
+
+vim
+  .iter({
+    { name = "identical paths", kind = "same" },
+    { name = "symlink to the todo file", kind = "symlink" },
+    { name = "hard link to the todo file", kind = "hardlink" },
+  })
+  :each(
+    ---@param case {name: string, kind: string}
+    function(case)
+      identity_cases["setup rejects " .. case.name] = function()
+        ---@type {error: string|userdata, lines: string[]}
+        local result = child.lua(
+          [[
+        local kind = ...
+        local root = vim.env.TODOTXT_TEST_DIR
+        local todo = vim.fs.joinpath(root, "identity-todo.txt")
+        local done = kind == "same" and todo or vim.fs.joinpath(root, "identity-done.txt")
+        vim.fn.writefile({ "Keep", "x 2025-01-01 Completed" }, todo)
+        if kind == "symlink" then assert(vim.uv.fs_symlink(todo, done)) end
+        if kind == "hardlink" then assert(vim.uv.fs_link(todo, done)) end
+        local err = M.setup({ todotxt = todo, donetxt = done, lsp = false })
+        return { error = err or vim.NIL, lines = vim.fn.readfile(todo) }
+      ]],
+          { case.kind }
+        )
+        local err = result.error
+        assert(type(err) == "string" and err:find("same file", 1, true))
+        eq(result.lines, { "Keep", "x 2025-01-01 Completed" })
+      end
+    end
+  )
+
+local format_cases = new_set() ---@type table<string, fun()>
+T["task file format"] = format_cases
+
+vim
+  .iter({
+    { name = "LF with final newline", separator = "\n", bom = "", final = true },
+    { name = "CRLF with BOM and final newline", separator = "\r\n", bom = "\239\187\191", final = true },
+    { name = "LF without final newline", separator = "\n", bom = "", final = false },
+    { name = "CRLF with BOM without final newline", separator = "\r\n", bom = "\239\187\191", final = false },
+  })
+  :each(
+    ---@param case {name: string, separator: string, bom: string, final: boolean}
+    function(case)
+      format_cases["capture preserves " .. case.name] = function()
+        ---@type {actual: string, expected: string, messages: string[]}
+        local result = child.lua(
+          [[
+        local separator, bom, final = ...
+        local root = vim.env.TODOTXT_TEST_DIR
+        local todo = vim.fs.joinpath(root, "format-todo.txt")
+        local done = vim.fs.joinpath(root, "format-done.txt")
+        local ending = final and separator or ""
+        local initial = bom .. "First" .. separator .. "Second" .. ending
+        vim.fn.writefile(initial, todo)
+        assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+        local messages = {}
+        vim.notify = function(message) table.insert(messages, message) end
+        vim.ui.input = function(_, callback) callback("Captured") end
+        M.capture()
+        local actual = table.concat(vim.fn.readfile(todo, "b"), "\n")
+        local expected = bom .. "First" .. separator .. "Second" .. separator .. os.date("%Y-%m-%d") .. " Captured" .. ending
+        return { actual = actual, expected = expected, messages = messages }
+      ]],
+          { case.separator, case.bom, case.final }
+        )
+        eq(result.actual, result.expected)
+        eq(result.messages, {})
+      end
+    end
+  )
+
+T["task file format"]["capture preserves a BOM-only file without a final newline"] = function()
+  ---@type {actual: string, expected: string}
+  local result = child.lua([[
+    local root = vim.env.TODOTXT_TEST_DIR
+    local todo = vim.fs.joinpath(root, "bom-only.txt")
+    local done = vim.fs.joinpath(root, "bom-only-done.txt")
+    vim.fn.writefile("\239\187\191", todo)
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.ui.input = function(_, callback) callback("Captured") end
+    M.capture()
+    return { actual = table.concat(vim.fn.readfile(todo, "b"), "\n"), expected = "\239\187\191" .. os.date("%Y-%m-%d") .. " Captured" }
+  ]])
+  eq(result.actual, result.expected)
+end
+
+T["task file format"]["capture preserves embedded NUL bytes"] = function()
+  ---@type {actual: string, expected: string}
+  local result = child.lua([[
+    local root = vim.env.TODOTXT_TEST_DIR
+    local todo = vim.fs.joinpath(root, "nul-todo.txt")
+    local done = vim.fs.joinpath(root, "nul-done.txt")
+    vim.fn.writefile("First\0Second\r\n", todo)
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    vim.ui.input = function(_, callback) callback("Captured") end
+    M.capture()
+    local fd = assert(vim.uv.fs_open(todo, "r", 438))
+    local stat = assert(vim.uv.fs_fstat(fd))
+    local actual = assert(vim.uv.fs_read(fd, stat.size, 0))
+    assert(vim.uv.fs_close(fd))
+    return { actual = actual, expected = "First\0Second\r\n" .. os.date("%Y-%m-%d") .. " Captured\r\n" }
+  ]])
+  eq(result.actual, result.expected)
+end
+
+T["task file format"]["direct atomic writes preserve the destination format"] = function()
+  ---@type {error: string|userdata, text: string}
+  local result = child.lua([[
+    local path = vim.fs.joinpath(vim.env.TODOTXT_TEST_DIR, "direct-format.txt")
+    vim.fn.writefile("\239\187\191Old\r\nOther", path)
+    local err = require("todotxt.utils").write_file_atomic(path, { "New", "Task" })
+    return { error = err or vim.NIL, text = table.concat(vim.fn.readfile(path, "b"), "\n") }
+  ]])
+  eq(result.error, vim.NIL)
+  eq(result.text, "\239\187\191New\r\nTask")
+end
+
+vim
+  .iter({
+    { name = "no loaded buffer", loaded = "none", final = true },
+    { name = "loaded done buffer", loaded = "done", final = true },
+    { name = "loaded todo buffer", loaded = "todo", final = true },
+    { name = "loaded done buffer without final newline", loaded = "done", final = false },
+  })
+  :each(
+    ---@param case {name: string, loaded: string, final: boolean}
+    function(case)
+      format_cases["archiving preserves CRLF and BOM with " .. case.name] = function()
+        ---@type {error: string|userdata, todo: string, done: string, fixendofline: boolean}
+        local result = child.lua(
+          [[
+        local loaded, final = ...
+        local root = vim.env.TODOTXT_TEST_DIR
+        local todo = vim.fs.joinpath(root, "archive-format-todo.txt")
+        local done = vim.fs.joinpath(root, "archive-format-done.txt")
+        local bom = "\239\187\191"
+        vim.fn.writefile(bom .. "Keep\r\nx 2025-01-01 Completed", todo)
+        vim.fn.writefile(bom .. "Old\r\nEarlier" .. (final and "\r\n" or ""), done)
+        assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+        if loaded == "done" then vim.cmd.edit(done) end
+        if loaded == "todo" then vim.cmd.edit(todo) end
+        local buf = loaded == "todo" and vim.api.nvim_get_current_buf() or nil
+        if buf then vim.bo[buf].fixendofline = true end
+        vim.notify = function() end
+        local err = M.move_done_tasks()
+        return { error = err or vim.NIL, todo = table.concat(vim.fn.readfile(todo, "b"), "\n"), done = table.concat(vim.fn.readfile(done, "b"), "\n"), fixendofline = not buf or vim.bo[buf].fixendofline }
+      ]],
+          { case.loaded, case.final }
+        )
+        eq(result.error, vim.NIL)
+        eq(result.todo, "\239\187\191Keep")
+        eq(result.done, "\239\187\191Old\r\nEarlier\r\nx 2025-01-01 Completed" .. (case.final and "\r\n" or ""))
+        eq(result.fixendofline, true)
+      end
+    end
+  )
+
+T["task file identity"]["setup rejects a symlink to a newly created todo file"] = function()
+  ---@type {error: string|userdata, unchanged: boolean, kind: string}
+  local result = child.lua([[
+    local root = vim.env.TODOTXT_TEST_DIR
+    local todo = vim.fs.joinpath(root, "new-identity-todo.txt")
+    local done = vim.fs.joinpath(root, "new-identity-done.txt")
+    local previous = M.config.todotxt
+    assert(vim.uv.fs_symlink(todo, done))
+    local err = M.setup({ todotxt = todo, donetxt = done, lsp = false })
+    return { error = err or vim.NIL, unchanged = M.config.todotxt == previous, kind = vim.uv.fs_lstat(done).type }
+  ]])
+  local err = result.error
+  assert(type(err) == "string" and err:find("same file", 1, true))
+  eq(result.unchanged, true)
+  eq(result.kind, "link")
+end
+
+T["task file identity"]["archiving rejects files that become aliases after setup"] = function()
+  ---@type {error: string|userdata, lines: string[]}
+  local result = child.lua([[
+    local root = vim.env.TODOTXT_TEST_DIR
+    local todo = vim.fs.joinpath(root, "changing-todo.txt")
+    local done = vim.fs.joinpath(root, "changing-done.txt")
+    vim.fn.writefile({ "Keep", "x 2025-01-01 Completed" }, todo)
+    vim.fn.writefile({ "Old" }, done)
+    assert(not M.setup({ todotxt = todo, donetxt = done, lsp = false }))
+    assert(vim.uv.fs_unlink(done))
+    assert(vim.uv.fs_symlink(todo, done))
+    vim.notify = function() end
+    local err = M.move_done_tasks()
+    return { error = err or vim.NIL, lines = vim.fn.readfile(todo) }
+  ]])
+  local err = result.error
+  assert(type(err) == "string" and err:find("same file", 1, true))
+  eq(result.lines, { "Keep", "x 2025-01-01 Completed" })
+end
+
+T["setup()"]["rejects invalid maximum priorities without changing the configuration"] = function()
+  ---@type {name: string, error: string|userdata, unchanged: boolean}[]
+  local results = child.lua([[
+    local previous = M.config.todotxt
+    local root = vim.env.TODOTXT_TEST_DIR
+    local cases = {
+      { name = "before A", value = "@" },
+      { name = "after Z", value = "[" },
+      { name = "multiple letters", value = "AB" },
+      { name = "empty value", value = "" },
+      { name = "non-string value", value = false },
+    }
+    return vim.iter(cases):map(function(case)
+      local err = M.setup({ todotxt = vim.fs.joinpath(root, "invalid-todo.txt"), donetxt = vim.fs.joinpath(root, "invalid-done.txt"), max_priority = case.value, lsp = false })
+      return { name = case.name, error = err or vim.NIL, unchanged = M.config.todotxt == previous }
+    end):totable()
+  ]])
+  vim.iter(results):each(
+    ---@param result {name: string, error: string|userdata, unchanged: boolean}
+    function(result)
+      local err = result.error
+      assert(type(err) == "string" and err:find("max_priority", 1, true), result.name)
+      eq(result.unchanged, true)
+    end
+  )
+end
 
 T["setup()"]["does not truncate a todo file created during setup"] = function()
   local dir = vim.fn.tempname()
@@ -2106,19 +2411,22 @@ T["priority_edge_cases"]["cycles priority with complex completed tasks"] = funct
 
   child.cmd("new")
 
-  vim.iter(complex_scenarios):each(function(scenario)
-    child.api.nvim_buf_set_lines(0, 0, -1, false, { scenario.input })
-    child.api.nvim_win_set_cursor(0, { 1, 0 })
-    child.lua("M.cycle_priority()")
+  vim.iter(complex_scenarios):each(
+    ---@param scenario {input: string, expected_pattern: string}
+    function(scenario)
+      child.api.nvim_buf_set_lines(0, 0, -1, false, { scenario.input })
+      child.api.nvim_win_set_cursor(0, { 1, 0 })
+      child.lua("M.cycle_priority()")
 
-    local result = utils.get_buffer_content(child)[1]
+      local result = utils.get_buffer_content(child)[1]
 
-    if result:match(scenario.expected_pattern) then
-      eq(result:match(scenario.expected_pattern) ~= nil, true)
-    else
-      eq(type(result), "string")
+      if result:match(scenario.expected_pattern) then
+        eq(result:match(scenario.expected_pattern) ~= nil, true)
+      else
+        eq(type(result), "string")
+      end
     end
-  end)
+  )
 end
 
 T["sorting_edge_cases"] = new_set()
@@ -2247,12 +2555,15 @@ T["capture_edge_cases"]["handles problematic input"] = function()
 
   local added_count = 0
 
-  vim.iter(problematic_inputs):each(function(scenario)
-    utils.mock.input(child, scenario.input)
-    child.lua("M.capture()")
+  vim.iter(problematic_inputs):each(
+    ---@param scenario {input: string, should_add: boolean}
+    function(scenario)
+      utils.mock.input(child, scenario.input)
+      child.lua("M.capture()")
 
-    if scenario.should_add and scenario.input ~= "" and scenario.input:match("%S") then added_count = added_count + 1 end
-  end)
+      if scenario.should_add and scenario.input ~= "" and scenario.input:match("%S") then added_count = added_count + 1 end
+    end
+  )
 
   local final_lines = utils.get_buffer_content(child, bufnr)
 
@@ -2370,7 +2681,10 @@ T["buffer_state_edge_cases"]["handles unsaved buffer modifications"] = function(
 
   local buffer = utils.get_buffer_content(child, bufnr)
 
-  local has_unsaved = vim.iter(buffer):any(function(line) return line:match("Unsaved task in buffer") end)
+  ---@param line string
+  ---@return boolean
+  local function is_unsaved(line) return line:match("Unsaved task in buffer") ~= nil end
+  local has_unsaved = vim.iter(buffer):any(is_unsaved)
 
   eq(has_unsaved, true)
 end
@@ -2393,7 +2707,10 @@ T["buffer_state_edge_cases"]["handles buffer reload scenarios"] = function()
 
   local buffer = utils.get_buffer_content(child, bufnr)
 
-  local has_external_change = vim.iter(buffer):any(function(line) return line:match("External change after reload") end)
+  ---@param line string
+  ---@return boolean
+  local function is_external(line) return line:match("External change after reload") ~= nil end
+  local has_external_change = vim.iter(buffer):any(is_external)
 
   eq(has_external_change, true)
 end
@@ -2408,14 +2725,17 @@ T["buffer_has_content"]["detects buffer content correctly"] = function()
     { lines = { "content", "" }, expected = true },
   }
 
-  vim.iter(cases):each(function(case)
-    child.cmd("new")
-    child.api.nvim_buf_set_lines(0, 0, -1, false, case.lines)
-    ---@type boolean
-    local result = child.lua("return require('todotxt.utils').buffer_has_content()")
+  vim.iter(cases):each(
+    ---@param case {lines: string[], expected: boolean}
+    function(case)
+      child.cmd("new")
+      child.api.nvim_buf_set_lines(0, 0, -1, false, case.lines)
+      ---@type boolean
+      local result = child.lua("return require('todotxt.utils').buffer_has_content()")
 
-    eq(result, case.expected)
-  end)
+      eq(result, case.expected)
+    end
+  )
 end
 
 T["buffer_has_content"]["nil bufnr defaults to current buffer"] = function()
@@ -2463,20 +2783,23 @@ T["sort_by_metadata"]["sorts by metadata key with various strategies"] = functio
     },
   }
 
-  vim.iter(cases):each(function(case)
-    local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
+  vim.iter(cases):each(
+    ---@param case {tasks: string[], key: string, sort: string, expected: string[]}
+    function(case)
+      local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
 
-    utils.create_test_todo_file(child, todo_path, case.tasks)
-    child.lua(string.format([[M.setup({ todotxt = %q, donetxt = %q, metadata = { [%q] = { sort = %q } } })]], todo_path, done_path, case.key, case.sort))
+      utils.create_test_todo_file(child, todo_path, case.tasks)
+      child.lua(string.format([[M.setup({ todotxt = %q, donetxt = %q, metadata = { [%q] = { sort = %q } } })]], todo_path, done_path, case.key, case.sort))
 
-    child.cmd("new")
-    child.api.nvim_buf_set_lines(0, 0, -1, false, case.tasks)
-    child.lua(string.format("M.sort_by_metadata(%q)", case.key))
-    local lines = utils.get_buffer_content(child)
+      child.cmd("new")
+      child.api.nvim_buf_set_lines(0, 0, -1, false, case.tasks)
+      child.lua(string.format("M.sort_by_metadata(%q)", case.key))
+      local lines = utils.get_buffer_content(child)
 
-    eq(lines, case.expected)
-    utils.cleanup_files(child, todo_path, done_path)
-  end)
+      eq(lines, case.expected)
+      utils.cleanup_files(child, todo_path, done_path)
+    end
+  )
 end
 
 T["sort_by_metadata"]["custom comparator sorts numerically"] = function()
@@ -2628,27 +2951,33 @@ local priority_inputs = {
   },
 }
 
-vim.iter(priority_inputs):each(function(case)
-  priority_cases["cycles through priority " .. case.max] = function()
-    local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
+vim.iter(priority_inputs):each(
+  ---@param case {max: string, tasks: string[], cycles: {line: integer, expected: string}[]}
+  function(case)
+    priority_cases["cycles through priority " .. case.max] = function()
+      local todo_path, done_path = utils.create_temp_file_paths(child, "todo.txt", "done.txt")
 
-    utils.create_test_todo_file(child, todo_path, case.tasks)
-    child.lua(string.format("M.setup({ todotxt = %q, donetxt = %q, max_priority = '%s' })", todo_path, done_path, case.max))
+      utils.create_test_todo_file(child, todo_path, case.tasks)
+      child.lua(string.format("M.setup({ todotxt = %q, donetxt = %q, max_priority = '%s' })", todo_path, done_path, case.max))
 
-    child.cmd("new")
-    child.api.nvim_buf_set_lines(0, 0, -1, false, case.tasks)
+      child.cmd("new")
+      child.api.nvim_buf_set_lines(0, 0, -1, false, case.tasks)
 
-    vim.iter(case.cycles):each(function(cycle)
-      child.api.nvim_win_set_cursor(0, { cycle.line, 0 })
-      child.lua("M.cycle_priority()")
-      local lines = utils.get_buffer_content(child)
+      vim.iter(case.cycles):each(
+        ---@param cycle {line: integer, expected: string}
+        function(cycle)
+          child.api.nvim_win_set_cursor(0, { cycle.line, 0 })
+          child.lua("M.cycle_priority()")
+          local lines = utils.get_buffer_content(child)
 
-      eq(lines[cycle.line], cycle.expected)
-    end)
+          eq(lines[cycle.line], cycle.expected)
+        end
+      )
 
-    utils.cleanup_files(child, todo_path, done_path)
+      utils.cleanup_files(child, todo_path, done_path)
+    end
   end
-end)
+)
 
 local safety_cases = new_set() ---@type table<string, fun()>
 T["safety"] = safety_cases
@@ -2784,9 +3113,12 @@ vim
     { name = "move todo read failure", operation = "move", file = "todo", failure = "read" },
     { name = "move done read failure", operation = "move", file = "done", failure = "read" },
   })
-  :each(function(case)
-    safety_cases[case.name .. " preserves both files"] = function() check_file_failure(case) end
-  end)
+  :each(
+    ---@param case {name: string, operation: string, file: string, failure: string}
+    function(case)
+      safety_cases[case.name .. " preserves both files"] = function() check_file_failure(case) end
+    end
+  )
 
 T["capture creates a missing todo file"] = function()
   local todo, done = utils.create_temp_file_paths(child)

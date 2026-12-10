@@ -278,7 +278,13 @@ end
 ---@param lines string[]|nil
 ---@return integer
 M.count_completed_tasks = function(lines)
-  return vim.iter(lines or {}):filter(function(line) return line:match("^x ") end):fold(0, function(count) return count + 1 end)
+  ---@param line string
+  ---@return boolean
+  local function completed(line) return line:match("^x ") ~= nil end
+  ---@param count integer
+  ---@return integer
+  local function increment(count) return count + 1 end
+  return vim.iter(lines or {}):filter(completed):fold(0, increment)
 end
 
 --- Configure ghost text and capture its namespace.

@@ -69,14 +69,14 @@ ghost_text.update = function()
 
   vim.api.nvim_buf_clear_namespace(bufnr, cfg.namespace_id, 0, -1)
 
-  vim.iter(marks):each(
-    function(mark)
-      vim.api.nvim_buf_set_extmark(bufnr, cfg.namespace_id, mark.row, 0, {
-        virt_text = { { cfg.prefix .. mark.text, cfg.highlight } },
-        virt_text_pos = "eol",
-      })
-    end
-  )
+  ---@param mark {row: integer, text: string}
+  local function apply(mark)
+    vim.api.nvim_buf_set_extmark(bufnr, cfg.namespace_id, mark.row, 0, {
+      virt_text = { { cfg.prefix .. mark.text, cfg.highlight } },
+      virt_text_pos = "eol",
+    })
+  end
+  vim.iter(marks):each(apply)
 end
 
 --- Create autocommands for automatic ghost text updates on todo.txt files
@@ -120,9 +120,11 @@ ghost_text.disable = function()
 
     assert(namespace)
 
-    vim.iter(vim.api.nvim_list_bufs()):each(function(bufnr)
+    ---@param bufnr integer
+    local function clear(bufnr)
       if vim.api.nvim_buf_is_loaded(bufnr) then vim.api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1) end
-    end)
+    end
+    vim.iter(vim.api.nvim_list_bufs()):each(clear)
   end
 end
 

@@ -103,23 +103,26 @@ vim
     { name = "priority present", line = "(A) Task", expected = { priority = "(A)", rest = "Task" } },
     { name = "priority absent", line = "Task", expected = { rest = "Task" } },
   })
-  :each(function(case)
-    priority_cases[case.name] = function()
-      ---@type {value: {priority: string|nil, rest: string}|userdata, err: string|userdata}
-      local result = child.lua(
-        [[
+  :each(
+    ---@param case {name: string, line: string, expected: {priority?: string, rest: string}}
+    function(case)
+      priority_cases[case.name] = function()
+        ---@type {value: {priority: string|nil, rest: string}|userdata, err: string|userdata}
+        local result = child.lua(
+          [[
           local line = ...
           local value, err = require("todotxt.utils").extract_priority(line)
 
           return { value = value or vim.NIL, err = err or vim.NIL }
         ]],
-        { case.line }
-      )
+          { case.line }
+        )
 
-      eq(result.value, case.expected)
-      eq(result.err, vim.NIL)
+        eq(result.value, case.expected)
+        eq(result.err, vim.NIL)
+      end
     end
-  end)
+  )
 
 T["parse_line"] = test.new_set()
 
@@ -262,7 +265,10 @@ T["tree_sitter"]["matches regex parsing for representative tasks"] = function()
     end):totable()
   ]])
 
-  vim.iter(results):each(function(case) eq(case.treesitter, case.regex) end)
+  vim.iter(results):each(
+    ---@param case {line: string, regex: ParsedLine, treesitter: ParsedLine}
+    function(case) eq(case.treesitter, case.regex) end
+  )
 end
 
 T["tree_sitter"]["both backends preserve description dates"] = function()
@@ -297,12 +303,69 @@ T["tree_sitter"]["both backends preserve description dates"] = function()
     return results
   ]])
 
-  vim.iter(results):each(function(case)
-    eq(case.built, case.line)
-    eq(case.description, "2025-02-02 Review launch")
-    eq(case.creation, "2025-01-01")
-    eq(case.completion, case.expected_completion)
-  end)
+  vim.iter(results):each(
+    ---@param case {backend: string, line: string, built: string, description: string, creation: string|userdata, completion: string|userdata, expected_completion: string|userdata}
+    function(case)
+      eq(case.built, case.line)
+      eq(case.description, "2025-02-02 Review launch")
+      eq(case.creation, "2025-01-01")
+      eq(case.completion, case.expected_completion)
+    end
+  )
+end
+
+T["tree_sitter"]["both backends require date boundaries"] = function()
+  ---@type {backend: string, name: string, line: string, built: string, description: string, creation: string|userdata, completion: string|userdata, priority: string|userdata, expected_description: string, expected_creation: string|userdata, expected_completion: string|userdata, expected_priority: string|userdata}[]
+  local results = child.lua([[
+    local parser = require("todotxt.parser")
+    local cases = {
+      { name = "incomplete date prefix", line = "2025-01-01launch", description = "2025-01-01launch" },
+      { name = "completed date prefix", line = "x 2025-01-01launch", description = "2025-01-01launch" },
+      { name = "second date prefix", line = "x 2025-03-03 2025-01-01launch", description = "2025-01-01launch", completion = "2025-03-03" },
+      { name = "date at end", line = "2025-01-01", description = "", creation = "2025-01-01" },
+      { name = "priority and date at end", line = "(A) 2025-01-01", description = "", creation = "2025-01-01", priority = "A" },
+    }
+    local results = {}
+    vim.iter({ "regex", "ts" }):each(function(backend)
+      parser.use(backend)
+      vim.iter(cases):each(function(case)
+        local parsed, err = parser.parse(case.line)
+        assert(parsed, err)
+        table.insert(results, {
+          backend = backend, name = case.name, line = case.line, built = parser.build(parsed),
+          description = parsed.description, creation = parsed.date.creation or vim.NIL, completion = parsed.date.completion or vim.NIL, priority = parsed.priority or vim.NIL,
+          expected_description = case.description, expected_creation = case.creation or vim.NIL, expected_completion = case.completion or vim.NIL, expected_priority = case.priority or vim.NIL,
+        })
+      end)
+    end)
+    return results
+  ]])
+  vim.iter(results):each(
+    ---@param result {backend: string, name: string, line: string, built: string, description: string, creation: string|userdata, completion: string|userdata, priority: string|userdata, expected_description: string, expected_creation: string|userdata, expected_completion: string|userdata, expected_priority: string|userdata}
+    function(result)
+      eq({ result.backend, result.name, result.built }, { result.backend, result.name, result.line })
+      eq(result.description, result.expected_description)
+      eq(result.creation, result.expected_creation)
+      eq(result.completion, result.expected_completion)
+      eq(result.priority, result.expected_priority)
+    end
+  )
+end
+
+T["tree_sitter"]["capture adds today's date before date-like task text"] = function()
+  ---@type string[]
+  local results = child.lua([[
+    local parser = require("todotxt.parser")
+    local utils = require("todotxt.utils")
+    return vim.iter({ "regex", "ts" }):map(function(backend)
+      parser.use(backend)
+      local line, err = utils.format_new_todo("2025-01-01launch")
+      assert(line, err)
+      return line
+    end):totable()
+  ]])
+  local expected = os.date("%Y-%m-%d") .. " 2025-01-01launch"
+  eq(results, { expected, expected })
 end
 
 T["tree_sitter"]["keeps tags and metadata in the description"] = function()

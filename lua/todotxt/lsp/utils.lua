@@ -78,7 +78,8 @@ function utils.gather(buffer)
   local kv = { keys = {}, values = {} } ---@type {keys: table<string, boolean>, values: table<string, table<string, boolean>>}
   local failure = nil ---@type string|nil
 
-  vim.iter(lines):each(function(line)
+  ---@param line string
+  local function collect(line)
     if failure ~= nil then return end
 
     local parsed, err = parser.parse(line)
@@ -87,16 +88,24 @@ function utils.gather(buffer)
       return
     end
 
-    vim.iter(parsed.projects):each(function(p) projects[p] = true end)
+    ---@param project string
+    local function add_project(project) projects[project] = true end
+    vim.iter(parsed.projects):each(add_project)
 
-    vim.iter(parsed.contexts):each(function(c) contexts[c] = true end)
+    ---@param context string
+    local function add_context(context) contexts[context] = true end
+    vim.iter(parsed.contexts):each(add_context)
 
-    vim.iter(parsed.kv):each(function(k, v)
-      kv.keys[k] = true
-      if not kv.values[k] then kv.values[k] = {} end
-      kv.values[k][v] = true
-    end)
-  end)
+    ---@param key string
+    ---@param value string
+    local function add_metadata(key, value)
+      kv.keys[key] = true
+      if not kv.values[key] then kv.values[key] = {} end
+      kv.values[key][value] = true
+    end
+    vim.iter(parsed.kv):each(add_metadata)
+  end
+  vim.iter(lines):each(collect)
 
   if failure ~= nil then return nil, failure end
 
@@ -152,11 +161,15 @@ function utils.build_items(data, trigger, pos)
     },
   }
 
-  vim.iter(categories):each(function(c)
+  ---@param c {cond: (fun(): boolean|Priority|nil), src: string[]|table<string, boolean>, prefix: string, suffix?: string, kind: lsp.CompletionItemKind, cat: string}
+  local function add_category(c)
     if not c.cond() then return end
 
-    vim.iter(c.src):each(function(v, _) table.insert(items, completion_item(c.prefix .. v .. (c.suffix or ""), c.kind, c.cat, trigger, pos)) end)
-  end)
+    ---@param value string
+    local function add_item(value) table.insert(items, completion_item(c.prefix .. value .. (c.suffix or ""), c.kind, c.cat, trigger, pos)) end
+    vim.iter(c.src):each(add_item)
+  end
+  vim.iter(categories):each(add_category)
 
   return items
 end
@@ -177,19 +190,29 @@ end
 function utils.get_tag_under_cursor(line, parsed, col)
   local tags = {} ---@type {prefix: string, name: string}[]
 
-  vim.iter(parsed.projects):each(function(n) table.insert(tags, { prefix = "+", name = n }) end)
+  ---@param name string
+  local function add_project(name) table.insert(tags, { prefix = "+", name = name }) end
+  vim.iter(parsed.projects):each(add_project)
 
-  vim.iter(parsed.contexts):each(function(n) table.insert(tags, { prefix = "@", name = n }) end)
+  ---@param name string
+  local function add_context(name) table.insert(tags, { prefix = "@", name = name }) end
+  vim.iter(parsed.contexts):each(add_context)
 
   local result = nil ---@type todotxt.lsp.Tag|nil
-  vim.iter(tags):find(function(tag)
-    local span = vim.iter(tag_spans(line, tag.prefix, tag.name)):find(function(item) return col >= item.s - 1 and col < item.e end)
+  ---@param tag {prefix: string, name: string}
+  ---@return boolean
+  local function find_tag(tag)
+    ---@param item {s: integer, e: integer}
+    ---@return boolean
+    local function contains(item) return col >= item.s - 1 and col < item.e end
+    local span = vim.iter(tag_spans(line, tag.prefix, tag.name)):find(contains) ---@type {s: integer, e: integer}|nil
 
     if not span then return false end
 
     result = { prefix = tag.prefix, name = tag.name, col = span.s }
     return true
-  end)
+  end
+  vim.iter(tags):find(find_tag)
 
   return result
 end
@@ -202,21 +225,18 @@ end
 --- @param name string Tag name without its prefix.
 --- @return lsp.Location[] locations Locations of matching tags.
 function utils.make_locations(bufname, i, l, prefix, name)
-  return vim
-    .iter(tag_spans(l, prefix, name))
-    :map(
-      ---@param span {s: integer, e: integer}
-      function(span)
-        return {
-          uri = bufname,
-          range = {
-            start = { line = i - 1, character = span.s - 1 },
-            ["end"] = { line = i - 1, character = span.e },
-          },
-        }
-      end
-    )
-    :totable()
+  ---@param span {s: integer, e: integer}
+  ---@return lsp.Location
+  local function location(span)
+    return {
+      uri = bufname,
+      range = {
+        start = { line = i - 1, character = span.s - 1 },
+        ["end"] = { line = i - 1, character = span.e },
+      },
+    }
+  end
+  return vim.iter(tag_spans(l, prefix, name)):map(location):totable()
 end
 
 --- Creates a TextEdit for every occurrence of a tag rename on a line.
@@ -227,21 +247,18 @@ end
 --- @param new_name string Replacement tag name without its prefix.
 --- @return lsp.TextEdit[] edits Text edits for matching tags.
 function utils.make_text_edits(i, l, prefix, name, new_name)
-  return vim
-    .iter(tag_spans(l, prefix, name))
-    :map(
-      ---@param span {s: integer, e: integer}
-      function(span)
-        return {
-          range = {
-            start = { line = i - 1, character = span.s - 1 },
-            ["end"] = { line = i - 1, character = span.e },
-          },
-          newText = prefix .. new_name,
-        }
-      end
-    )
-    :totable()
+  ---@param span {s: integer, e: integer}
+  ---@return lsp.TextEdit
+  local function edit(span)
+    return {
+      range = {
+        start = { line = i - 1, character = span.s - 1 },
+        ["end"] = { line = i - 1, character = span.e },
+      },
+      newText = prefix .. new_name,
+    }
+  end
+  return vim.iter(tag_spans(l, prefix, name)):map(edit):totable()
 end
 
 --- Dispatches an LSP method call to the matching handler.

@@ -9,6 +9,11 @@ local health = {}
 --- Run health checks for todotxt.nvim
 function health.check()
   vim.health.start("todotxt.nvim")
+  if vim.fn.has("nvim-0.13") == 1 then
+    vim.health.ok("Neovim 0.13 or newer")
+  else
+    vim.health.error("Neovim 0.13 or newer is required")
+  end
 
   if type(package.loaded["todotxt"]) ~= "table" then
     vim.health.warn("Plugin not configured - run require('todotxt').setup()")

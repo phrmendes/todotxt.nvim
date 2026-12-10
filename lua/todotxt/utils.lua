@@ -10,6 +10,9 @@ local parser = require("todotxt.parser")
 local state = { todotxt = { buf = -1, win = -1 }, donetxt = { buf = -1, win = -1 } }
 local saved_files = {} ---@type table<integer, {sec: integer, nsec: integer}|false|"conflict">
 
+---@alias TodoFileFormat {separator: string, bom: boolean, final: boolean}
+---@alias TodoFileSource {lines: string[], buf: integer|nil, format: TodoFileFormat}
+
 local utils = {}
 utils.floating = {}
 
@@ -173,8 +176,15 @@ end
 --- Replace a file without exposing partial writes.
 --- @param file_path string Destination file path.
 --- @param lines string[] Lines to write.
+--- @param format? TodoFileFormat Original file format, or nil to inspect the destination.
 --- @return string|nil error Write error, or nil on success.
-utils.write_file_atomic = function(file_path, lines)
+utils.write_file_atomic = function(file_path, lines, format)
+  if not format then
+    local source, source_err = utils.get_file_source(file_path)
+    if source_err ~= nil or source == nil then return source_err or "could not read destination format" end
+    format = source.format
+  end
+
   local destination = utils.abs_path(file_path)
   local stat, err, stat_code = vim.uv.fs_stat(destination)
   if err ~= nil and stat_code ~= "ENOENT" then return err end
@@ -200,7 +210,14 @@ utils.write_file_atomic = function(file_path, lines)
     return permissions_err or close_err or "could not prepare temporary file"
   end
 
-  local ok, write_result = pcall(vim.fn.writefile, lines, temporary)
+  ---@param line string
+  ---@return string
+  local function encode_line(line) return (line:gsub("\n", "\0")) end
+  local text = table.concat(vim.iter(lines):map(encode_line):totable(), format.separator)
+  if #lines > 0 and format.final then text = text .. format.separator end
+  if format.bom then text = "\239\187\191" .. text end
+
+  local ok, write_result = pcall(vim.fn.writefile, text, temporary)
   if not ok or write_result ~= 0 then
     cleanup()
     return tostring(write_result)
@@ -275,10 +292,13 @@ utils.update_buffer_if_open = function(file_path, lines, exclude_buf, persisted)
   local existing = vim.fn.bufnr(file_path)
   if existing ~= -1 then sync(existing) end
 
-  vim.iter(state):each(function(_, state_info)
+  ---@param _ string
+  ---@param state_info WindowParameters
+  local function sync_window(_, state_info)
     if type(state_info) ~= "table" then return end
     sync(state_info.buf)
-  end)
+  end
+  vim.iter(state):each(sync_window)
 
   return failure
 end
@@ -370,22 +390,20 @@ utils.floating.open = function(file_path, file, title)
 
     if existing ~= -1 and vim.api.nvim_buf_is_valid(existing) then
       state[file] = utils.floating.create({ buf = existing, title = title })
-      track_file(existing, file_path)
-      return
+    else
+      state[file] = utils.floating.create({ buf = state[file].buf, title = title })
+
+      vim.api.nvim_win_call(state[file].win, function()
+        if vim.uv.fs_stat(file_path) then
+          vim.api.nvim_cmd({ cmd = "edit", args = { file_path }, magic = { file = false, bar = false } }, {})
+          state[file].buf = vim.api.nvim_get_current_buf()
+        else
+          vim.api.nvim_buf_set_name(0, file_path)
+        end
+
+        vim.bo.buflisted = false
+      end)
     end
-
-    state[file] = utils.floating.create({ buf = state[file].buf, title = title })
-
-    vim.api.nvim_win_call(state[file].win, function()
-      if vim.uv.fs_stat(file_path) then
-        vim.api.nvim_cmd({ cmd = "edit", args = { file_path }, magic = { file = false, bar = false } }, {})
-        state[file].buf = vim.api.nvim_get_current_buf()
-      else
-        vim.api.nvim_buf_set_name(0, file_path)
-      end
-
-      vim.bo.buflisted = false
-    end)
 
     track_file(state[file].buf, file_path)
 
@@ -442,32 +460,52 @@ utils.get_line = function(buf, row) return utils.get_lines(buf, row, row + 1)[1]
 
 --- Get the lines and loaded buffer for a file, if any
 --- @param file_path string File path to read.
---- @return {lines: string[], buf: integer|nil}|nil source Loaded lines and buffer, or nil on failure.
+--- @return TodoFileSource|nil source Loaded lines and buffer, or nil on failure.
 --- @return string|nil error Read error, or nil on success.
 utils.get_file_source = function(file_path)
   local target = utils.abs_path(file_path)
 
-  local buf = vim.iter(vim.api.nvim_list_bufs()):find(function(candidate) return vim.api.nvim_buf_is_loaded(candidate) and utils.abs_path(vim.api.nvim_buf_get_name(candidate)) == target end)
+  ---@param candidate integer
+  ---@return boolean
+  local function matches(candidate) return vim.api.nvim_buf_is_loaded(candidate) and utils.abs_path(vim.api.nvim_buf_get_name(candidate)) == target end
+  local buf = vim.iter(vim.api.nvim_list_bufs()):find(matches)
 
   if buf then
     local lines = utils.get_lines(buf)
     if #lines == 1 and lines[1] == "" then lines = {} end
-    return { lines = lines, buf = buf }
+    local fileformat = vim.bo[buf].fileformat
+    local separator = fileformat == "dos" and "\r\n" or (fileformat == "mac" and "\r" or "\n")
+    return { lines = lines, buf = buf, format = { separator = separator, bom = vim.bo[buf].bomb, final = vim.bo[buf].endofline } }
   end
 
   local stat, err, code = vim.uv.fs_stat(file_path)
   if err ~= nil and code ~= "ENOENT" then return nil, err end
-  if not stat then return { lines = {} } end
+  if not stat then return { lines = {}, format = { separator = "\n", bom = false, final = true } } end
 
-  local ok, lines = pcall(vim.fn.readfile, file_path)
-  if not ok then return nil, tostring(lines) end
+  local ok, raw = pcall(vim.fn.readfile, file_path, "b")
+  if not ok then return nil, tostring(raw) end
 
-  return { lines = lines }
+  local bom = vim.startswith(raw[1] or "", "\239\187\191")
+  if bom then raw[1] = raw[1]:sub(4) end
+  local final = #raw > 1 and raw[#raw] == "" or (#raw == 1 and raw[1] == "" and not bom)
+  local separator = #raw > 1 and vim.endswith(raw[1], "\r") and "\r\n" or "\n"
+  if #raw > 1 and raw[#raw] == "" then table.remove(raw) end
+  if #raw == 1 and raw[1] == "" and stat.size == 0 then raw = {} end
+  if #raw == 1 and raw[1] == "" and bom and stat.size == 3 then raw = {} end
+
+  ---@param i integer
+  ---@param line string
+  local function normalize(i, line)
+    if i < #raw or final then raw[i] = line:gsub("\r$", "") end
+  end
+  vim.iter(raw):enumerate():each(normalize)
+
+  return { lines = raw, format = { separator = separator, bom = bom, final = final } }
 end
 
 --- Get todo.txt lines and active buffer
 --- @param config {todotxt: string} Configuration containing the todo file path.
---- @return {lines: string[], buf: integer|nil}|nil source Todo lines and buffer, or nil on failure.
+--- @return TodoFileSource|nil source Todo lines and buffer, or nil on failure.
 --- @return string|nil error Read error, or nil on success.
 utils.get_todo_source = function(config) return utils.get_file_source(config.todotxt) end
 

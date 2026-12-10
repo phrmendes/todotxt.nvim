@@ -4,11 +4,13 @@ todotxt.nvim manages todo.txt tasks in Neovim. It provides task actions, sorting
 
 ## Installation
 
-Install the plugin with [vim.pack](https://neovim.io/doc/user/usr_05.html#vim.pack) on Neovim 0.12 or newer:
+Install the plugin with [vim.pack](https://neovim.io/doc/user/usr_05.html#vim.pack) on Neovim 0.13 or newer:
 
 ```lua
 vim.pack.add({ "https://github.com/phrmendes/todotxt.nvim" })
 ```
+
+Neovim 0.13 reads the `pkg.json` manifest. `vim.pack` does not install dependencies automatically.
 
 The default parser uses Lua patterns. Install the [todotxt Tree-sitter parser](https://github.com/arnarg/tree-sitter-todotxt) for Tree-sitter parsing and highlighting.
 

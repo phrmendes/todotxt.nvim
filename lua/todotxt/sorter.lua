@@ -12,7 +12,9 @@ function sorter.sort(comparator)
   local parsed = {} ---@type table<string, ParsedLine>
   local failure = nil ---@type string|nil
 
-  vim.iter(lines):find(function(line)
+  ---@param line string
+  ---@return boolean
+  local function parse(line)
     if parsed[line] then return false end
 
     local task, err = parser.parse(line)
@@ -23,7 +25,8 @@ function sorter.sort(comparator)
 
     parsed[line] = task
     return false
-  end)
+  end
+  vim.iter(lines):find(parse)
 
   if failure ~= nil then return failure end
 

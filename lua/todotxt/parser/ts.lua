@@ -11,7 +11,7 @@
 
 local patterns = {
   done = "^x%s+",
-  date = "^(%d%d%d%d%-%d%d%-%d%d)",
+  date = "^(%d%d%d%d%-%d%d%-%d%d)%f[%s%z]",
 }
 
 local utils = require("todotxt.parser.utils")
@@ -149,11 +149,32 @@ function ts.parse(line)
 
   vim.iter(captures):each(apply_capture)
 
-  local prefix_captures = vim.iter(captures):filter(function(capture) return capture.name == "priority" or capture.name == "date" end):totable() ---@type TodoCapture[]
+  ---@param capture TodoCapture
+  ---@return boolean
+  local function is_prefix(capture) return capture.name == "priority" or capture.name == "date" end
+  local prefix_captures = vim.iter(captures):filter(is_prefix):totable() ---@type TodoCapture[]
 
   table.sort(prefix_captures, function(a, b) return a.col_start > b.col_start end)
 
-  result.description = vim.iter(prefix_captures):fold(source, function(acc, cap) return acc:sub(1, cap.col_start) .. acc:sub(cap.col_end + 1) end):gsub("%s+", " "):match("^%s*(.-)%s*$")
+  ---@param acc string
+  ---@param cap TodoCapture
+  ---@return string
+  local function remove_prefix(acc, cap) return acc:sub(1, cap.col_start) .. acc:sub(cap.col_end + 1) end
+  result.description = vim.iter(prefix_captures):fold(source, remove_prefix):gsub("%s+", " "):match("^%s*(.-)%s*$")
+  if not result.date.creation then
+    local priority, date = result.description:match("^%((%a)%)%s+(%d%d%d%d%-%d%d%-%d%d)$")
+    if priority and date and not result.priority and not result.is_completed then
+      result.priority = priority:upper()
+      result.date.creation = date
+      result.description = ""
+    else
+      date = result.description:match("^(%d%d%d%d%-%d%d%-%d%d)$")
+      if date then
+        result.date.creation = date
+        result.description = ""
+      end
+    end
+  end
 
   utils.collect_tags(result.description, result)
 

@@ -20,7 +20,8 @@
 --- All options are optional:
 --- - `todotxt`: todo file. The default is `~/Documents/todo.txt`.
 --- - `donetxt`: completed task file. The default is `~/Documents/done.txt`.
---- - `max_priority`: last letter in the priority cycle. The default is `C`.
+--- - `max_priority`: one letter from `A` to `Z`, without case sensitivity.
+---   The default is `C`.
 --- - `parser`: `regex` or `ts`. The default is `regex`.
 --- - `lsp`: start the in-process server for `todotxt` buffers. Default: true.
 --- - `metadata`: map keys to `{ sort = 'asc' }`, `{ sort = 'desc' }`,
@@ -30,7 +31,7 @@
 --- Requirements ~
 --- *todotxt-requirements*
 ---
---- Use Neovim 0.12 or newer. The default regex parser needs no
+--- Use Neovim 0.13 or newer. The default regex parser needs no
 --- Tree-sitter parser. Install the `todotxt` parser for `parser = 'ts'`,
 --- Tree-sitter highlighting, and task capture input highlights.
 ---
@@ -47,7 +48,9 @@
 --- |todotxt.capture()|. Use |todotxt.move_done_tasks()| to move completed
 --- tasks to the done file. Floating windows check for external file changes
 --- before writing and do not force writes to read-only files. Archiving checks
---- both loaded files for external changes before writing.
+--- both loaded files for external changes before writing. Opening a float
+--- replaces the buffer-local `q` mapping. It saves and closes the current
+--- window. The mapping also applies in other windows that show that buffer.
 ---
 --- Priority and metadata ~
 --- *todotxt-tasks*
@@ -218,6 +221,23 @@ todotxt.cycle_priority = function(row)
   if not ok then return tostring(err) end
 end
 
+--- Reject paths that identify the same task file.
+---@param todo string Todo file path.
+---@param done string Done file path.
+---@return string|nil error
+---@private
+local function check_distinct_files(todo, done)
+  if utils.abs_path(todo) == utils.abs_path(done) then return "Todo and done paths refer to the same file" end
+
+  local first, first_err, first_code = vim.uv.fs_stat(todo)
+  if not first and first_err and first_code ~= "ENOENT" then return tostring(first_err) end
+
+  local second, second_err, second_code = vim.uv.fs_stat(done)
+  if not second and second_err and second_code ~= "ENOENT" then return tostring(second_err) end
+
+  if first and second and first.ino ~= 0 and second.ino ~= 0 and first.dev == second.dev and first.ino == second.ino then return "Todo and done paths refer to the same file" end
+end
+
 --- Process a captured task.
 ---@private
 ---@param input string|nil
@@ -257,7 +277,7 @@ local function capture_input(input)
     return
   end
 
-  err = utils.write_file_atomic(config.todotxt, lines)
+  err = utils.write_file_atomic(config.todotxt, lines, source.format)
 
   if err ~= nil then
     vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
@@ -276,16 +296,22 @@ todotxt.capture = function() vim.ui.input({ prompt = "New Todo: ", highlight = u
 ---@return string|nil error
 local function check_archive_conflicts()
   local failure = nil ---@type string|nil
-  vim.iter({ config.todotxt, config.donetxt }):find(function(path)
+  ---@param path string
+  ---@return boolean
+  local function conflict(path)
     local target = utils.abs_path(path)
 
-    return vim.iter(vim.api.nvim_list_bufs()):find(function(buf)
+    ---@param buf integer
+    ---@return boolean
+    local function check(buf)
       if not vim.api.nvim_buf_is_loaded(buf) or utils.abs_path(vim.api.nvim_buf_get_name(buf)) ~= target then return false end
 
       failure = utils.check_file_conflict(buf, path)
       return failure ~= nil
-    end) ~= nil
-  end)
+    end
+    return vim.iter(vim.api.nvim_list_bufs()):find(check) ~= nil
+  end
+  vim.iter({ config.todotxt, config.donetxt }):find(conflict)
 
   return failure
 end
@@ -293,9 +319,10 @@ end
 --- Write the completed task file and update its buffers.
 ---@private
 ---@param lines string[] Completed tasks.
+---@param format TodoFileFormat Original file format.
 ---@return string|nil error
-local function write_done_tasks(lines)
-  local err = utils.write_file_atomic(config.donetxt, lines)
+local function write_done_tasks(lines, format)
+  local err = utils.write_file_atomic(config.donetxt, lines, format)
   if err ~= nil then
     vim.notify("Failed to write " .. config.donetxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
     return tostring(err)
@@ -313,8 +340,9 @@ end
 ---@param todo_buf integer|nil Loaded todo buffer.
 ---@param todo string[] Original tasks.
 ---@param remaining_todo_lines string[] Remaining tasks.
+---@param format TodoFileFormat Original file format.
 ---@return string|nil error
-local function write_remaining_tasks(todo_buf, todo, remaining_todo_lines)
+local function write_remaining_tasks(todo_buf, todo, remaining_todo_lines, format)
   local err = nil ---@type string|nil
   if todo_buf and vim.api.nvim_buf_is_valid(todo_buf) then
     local ok
@@ -324,7 +352,10 @@ local function write_remaining_tasks(todo_buf, todo, remaining_todo_lines)
       return tostring(err)
     end
 
+    local fixendofline = vim.bo[todo_buf].fixendofline
+    vim.bo[todo_buf].fixendofline = false
     ok, err = pcall(vim.api.nvim_buf_call, todo_buf, function() vim.cmd("write") end)
+    if vim.api.nvim_buf_is_valid(todo_buf) then vim.bo[todo_buf].fixendofline = fixendofline end
 
     if not ok then
       local restored, restore_err = pcall(utils.set_lines, todo_buf, todo)
@@ -339,7 +370,7 @@ local function write_remaining_tasks(todo_buf, todo, remaining_todo_lines)
       return err
     end
   else
-    err = utils.write_file_atomic(config.todotxt, remaining_todo_lines)
+    err = utils.write_file_atomic(config.todotxt, remaining_todo_lines, format)
 
     if err ~= nil then
       vim.notify("Failed to write " .. config.todotxt .. ": " .. tostring(err), vim.log.levels.ERROR, { title = "todo.txt" })
@@ -358,7 +389,14 @@ end
 --- Write the done file first, so a failure never drops tasks.
 ---@return string|nil error Read, parse, or write error, or nil on success.
 todotxt.move_done_tasks = function()
-  local todo_source, err = utils.get_todo_source(config)
+  local err = check_distinct_files(config.todotxt, config.donetxt)
+  if err ~= nil then
+    vim.notify(err, vim.log.levels.ERROR, { title = "todo.txt" })
+    return err
+  end
+
+  local todo_source
+  todo_source, err = utils.get_todo_source(config)
   if err ~= nil or todo_source == nil then
     err = err or "Could not read todo source"
     vim.notify("Failed to read " .. config.todotxt .. ": " .. err, vim.log.levels.ERROR, { title = "todo.txt" })
@@ -391,10 +429,10 @@ todotxt.move_done_tasks = function()
     return
   end
 
-  err = write_done_tasks(done)
+  err = write_done_tasks(done, done_source.format)
   if err ~= nil then return err end
 
-  err = write_remaining_tasks(todo_buf, todo, remaining_todo_lines)
+  err = write_remaining_tasks(todo_buf, todo, remaining_todo_lines, todo_source.format)
   if err ~= nil then return err end
 
   vim.notify(string.format("Moved %d completed task(s) to %s.", moved_count, vim.fs.basename(config.donetxt)), vim.log.levels.INFO, { title = "todo.txt" })
@@ -433,7 +471,10 @@ local function register_commands()
 
     --- @param arg string
     complete = function(arg)
-      return vim.iter({ "new", "ghost" }):filter(function(c) return c:find(arg, 1, true) end):totable()
+      ---@param command string
+      ---@return integer|nil
+      local function matches(command) return command:find(arg, 1, true) end
+      return vim.iter({ "new", "ghost" }):filter(matches):totable()
     end,
   })
 
@@ -447,16 +488,33 @@ end
 ---@param opts? Setup Options that override the defaults.
 ---@return string|nil error Setup error, or nil on success.
 todotxt.setup = function(opts)
+  if vim.fn.has("nvim-0.13") == 0 then return "Neovim 0.13 or newer is required" end
   local ok, setup_err = pcall(function()
     opts = opts or {}
-    config.todotxt = vim.fn.fnamemodify(opts.todotxt or vim.fs.joinpath(vim.env.HOME, "Documents", "todo.txt"), ":p")
-    config.donetxt = vim.fn.fnamemodify(opts.donetxt or vim.fs.joinpath(vim.env.HOME, "Documents", "done.txt"), ":p")
+    local todo = vim.fn.fnamemodify(opts.todotxt or vim.fs.joinpath(vim.env.HOME, "Documents", "todo.txt"), ":p")
+    local done = vim.fn.fnamemodify(opts.donetxt or vim.fs.joinpath(vim.env.HOME, "Documents", "done.txt"), ":p")
+    local identity_err = check_distinct_files(todo, done)
+    if identity_err ~= nil then error(identity_err, 0) end
+    local ring = Priority.new(opts.max_priority)
+
+    if vim.fn.mkdir(vim.fs.dirname(todo), "p") ~= 1 then error("could not create todo directory") end
+    if vim.fn.mkdir(vim.fs.dirname(done), "p") ~= 1 then error("could not create done directory") end
+
+    local fd, create_err, create_code = vim.uv.fs_open(todo, "wx", 420)
+    if not fd and create_code ~= "EEXIST" then error("could not create " .. todo .. ": " .. tostring(create_err)) end
+
+    if fd then
+      local closed, close_err = vim.uv.fs_close(fd)
+      if not closed then error("could not close " .. todo .. ": " .. tostring(close_err)) end
+    end
+
+    identity_err = check_distinct_files(todo, done)
+    if identity_err ~= nil then error(identity_err, 0) end
+
+    config.todotxt = todo
+    config.donetxt = done
     config.metadata = opts.metadata or {}
-
-    if vim.fn.mkdir(vim.fs.dirname(config.todotxt), "p") ~= 1 then error("could not create todo directory") end
-    if vim.fn.mkdir(vim.fs.dirname(config.donetxt), "p") ~= 1 then error("could not create done directory") end
-
-    config.ring = Priority.new(opts.max_priority)
+    config.ring = ring
     config.parser = opts.parser or "regex"
     parser.use(config.parser)
 
@@ -474,14 +532,6 @@ todotxt.setup = function(opts)
 
         callback = function(args) lsp.start(args.buf) end,
       })
-    end
-
-    local fd, create_err, create_code = vim.uv.fs_open(config.todotxt, "wx", 420)
-    if not fd and create_code ~= "EEXIST" then error("could not create " .. config.todotxt .. ": " .. tostring(create_err)) end
-
-    if fd then
-      local closed, close_err = vim.uv.fs_close(fd)
-      if not closed then error("could not close " .. config.todotxt .. ": " .. tostring(close_err)) end
     end
 
     register_commands()

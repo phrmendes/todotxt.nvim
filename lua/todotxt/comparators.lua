@@ -39,7 +39,7 @@ function comparators.default(a, b, first, second)
   first, second, err = parse_pair(a, b, first, second)
   if err or not first or not second then return nil, err end
 
-  local pa, pb = first.priority or "Z", second.priority or "Z"
+  local pa, pb = first.priority or "~", second.priority or "~"
   if pa ~= pb then return pa < pb end
 
   local da = first.is_completed and (first.date.completion or "9999-12-31") or (first.date.creation or "9999-12-31")
@@ -60,7 +60,7 @@ function comparators.priority(a, b, first, second)
   first, second, err = parse_pair(a, b, first, second)
   if err or not first or not second then return nil, err end
 
-  local pa, pb = first.priority or "Z", second.priority or "Z"
+  local pa, pb = first.priority or "~", second.priority or "~"
   if pa == pb then return a < b end
 
   return pa < pb

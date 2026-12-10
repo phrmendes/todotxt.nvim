@@ -39,7 +39,7 @@ local commands = {
 ---@private
 local function requested_buffer(params)
   local uri = params.textDocument and params.textDocument.uri
-  return uri and uri ~= "" and vim.uri_to_bufnr(uri) or vim.api.nvim_get_current_buf()
+  return uri and uri ~= "" and vim.uri.to_buf(uri) or vim.api.nvim_get_current_buf()
 end
 
 --- Resolves the +project or @context tag at a cursor position.
@@ -71,31 +71,31 @@ end
 --- @param buf integer Buffer to attach to the server.
 --- @return integer? client_id Client ID, or nil if the server does not start.
 lsp.start = function(buf)
-  return vim.lsp.start({
-    name = "todotxt",
+  ---@param dispatchers vim.lsp.rpc.Dispatchers
+  ---@return todotxt.lsp.Server
+  local function server(dispatchers)
+    local closing = false
 
-    cmd = function(dispatchers)
-      local closing = false
+    return {
+      request = function(method, params, callback) return utils.dispatch(lsp.handlers, method, params, callback) end,
 
-      return {
-        request = function(method, params, callback) return utils.dispatch(lsp.handlers, method, params, callback) end,
+      notify = function(method, params)
+        if method == Methods.exit then
+          closing = true
+          dispatchers.on_exit(0, 15)
+          return true
+        end
 
-        notify = function(method, params)
-          if method == Methods.exit then
-            closing = true
-            dispatchers.on_exit(0, 15)
-            return true
-          end
+        return utils.dispatch(lsp.handlers, method, params)
+      end,
 
-          return utils.dispatch(lsp.handlers, method, params)
-        end,
+      is_closing = function() return closing end,
 
-        is_closing = function() return closing end,
+      terminate = function() closing = true end,
+    }
+  end
 
-        terminate = function() closing = true end,
-      }
-    end,
-  }, { bufnr = buf, silent = true })
+  return vim.lsp.start({ name = "todotxt", cmd = server }, { bufnr = buf, silent = true })
 end
 
 --- Return the task server capabilities.
@@ -112,7 +112,10 @@ lsp.handlers[Methods.initialize] = function(_, callback)
 
       executeCommandProvider = {
         commands = (function()
-          local names = vim.iter(commands):map(function(c) return c.name end):totable()
+          ---@param command {name: string, title: string, method: string}
+          ---@return string
+          local function name(command) return command.name end
+          local names = vim.iter(commands):map(name):totable()
 
           vim.iter(vim.tbl_keys(config.metadata)):each(function(key) table.insert(names, "todotxt.sort.metadata." .. key) end)
 
@@ -253,7 +256,10 @@ lsp.handlers[Methods.workspace_executeCommand] = function(params, callback)
     move_done_tasks = todotxt.move_done_tasks,
   }
 
-  local command = vim.iter(commands):find(function(cmd) return cmd.name == params.command end)
+  ---@param cmd {name: string, title: string, method: string}
+  ---@return boolean
+  local function matches(cmd) return cmd.name == params.command end
+  local command = vim.iter(commands):find(matches)
 
   local fn = command and methods[command.method]
 
@@ -280,7 +286,7 @@ lsp.handlers[Methods.workspace_executeCommand] = function(params, callback)
     return callback({ code = vim.lsp.protocol.ErrorCodes.InvalidParams, message = "Invalid task line" }, nil)
   end
 
-  local buf = uri and uri ~= "" and vim.uri_to_bufnr(uri) or vim.api.nvim_get_current_buf()
+  local buf = uri and uri ~= "" and vim.uri.to_buf(uri) or vim.api.nvim_get_current_buf()
   local row = line and math.floor(line) or nil
 
   local ok, err = pcall(vim.api.nvim_buf_call, buf, function() return fn(row) end)
@@ -301,11 +307,14 @@ lsp.handlers[Methods.textDocument_references] = function(params, callback)
 
   if not tag then return callback(nil, {}) end
 
-  local bufname = vim.uri_from_bufnr(buf)
+  local bufname = vim.uri.from_buf(buf)
 
   local locations = {}
 
-  vim.iter(get_lines(buf)):enumerate():each(function(i, l) vim.list_extend(locations, utils.make_locations(bufname, i, l, tag.prefix, tag.name)) end)
+  ---@param i integer
+  ---@param line string
+  local function collect(i, line) vim.list_extend(locations, utils.make_locations(bufname, i, line, tag.prefix, tag.name)) end
+  vim.iter(get_lines(buf)):enumerate():each(collect)
 
   callback(nil, locations)
 end
@@ -345,9 +354,12 @@ lsp.handlers[Methods.textDocument_rename] = function(params, callback)
 
   local edits = {}
 
-  vim.iter(get_lines(buf)):enumerate():each(function(i, l) vim.list_extend(edits, utils.make_text_edits(i, l, tag.prefix, tag.name, new_name)) end)
+  ---@param i integer
+  ---@param line string
+  local function collect(i, line) vim.list_extend(edits, utils.make_text_edits(i, line, tag.prefix, tag.name, new_name)) end
+  vim.iter(get_lines(buf)):enumerate():each(collect)
 
-  local bufname = vim.uri_from_bufnr(buf)
+  local bufname = vim.uri.from_buf(buf)
 
   callback(nil, { changes = { [bufname] = edits } })
 end

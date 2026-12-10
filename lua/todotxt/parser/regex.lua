@@ -43,9 +43,9 @@ function regex.parse(line)
     stripped = stripped:gsub("^(" .. patterns.date .. ")%s+%((%a)%)%s+", take_priority, 1)
   end
 
-  local first, second = stripped:match("^(" .. patterns.date .. ")%s+(" .. patterns.date .. ")")
+  local first, second = stripped:match("^(" .. patterns.date .. ")%s+(" .. patterns.date .. ")%f[%s%z]")
 
-  if not first then first = stripped:match("^(" .. patterns.date .. ")") end
+  if not first then first = stripped:match("^(" .. patterns.date .. ")%f[%s%z]") end
 
   if result.is_completed then
     result.date.completion = first

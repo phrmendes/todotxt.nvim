@@ -59,7 +59,8 @@ function task.partition(todo, done)
   local remaining = {} ---@type string[]
   local count, failure = 0, nil ---@type integer, string|nil
 
-  vim.iter(todo):each(function(line)
+  ---@param line string
+  local function collect(line)
     if failure ~= nil then return end
 
     local completed, err = task.is_completed(line)
@@ -75,7 +76,8 @@ function task.partition(todo, done)
     end
 
     table.insert(remaining, line)
-  end)
+  end
+  vim.iter(todo):each(collect)
 
   return remaining, count, failure
 end

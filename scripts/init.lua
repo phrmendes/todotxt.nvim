@@ -1,5 +1,6 @@
-vim.opt.runtimepath:prepend(vim.uv.cwd())
-package.path = vim.fs.joinpath(vim.uv.cwd(), "lua", "?.lua") .. ";" .. vim.fs.joinpath(vim.uv.cwd(), "lua", "?", "init.lua") .. ";" .. package.path
+local root = assert(vim.uv.cwd())
+vim.opt.runtimepath:prepend(root)
+package.path = vim.fs.joinpath(root, "lua", "?.lua") .. ";" .. vim.fs.joinpath(root, "lua", "?", "init.lua") .. ";" .. package.path
 
 vim.filetype.add({
   filename = {
