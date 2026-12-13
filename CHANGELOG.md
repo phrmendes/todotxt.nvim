@@ -1,3 +1,7 @@
+## v1.1.0 (2026-12-13)
+### Features
+- require Neovim 0.13 and protect task data ([302157e](https://github.com/phrmendes/todotxt.nvim/commit/302157e739d90d5f2f0722390b9b54e3020a4b9a))
+
 ## v1.0.1 (2026-12-01)
 ### Fixes
 - preserve task data and parser fields ([ee1a344](https://github.com/phrmendes/todotxt.nvim/commit/ee1a34417bbbd17565784d9490b950b0fc568104))
